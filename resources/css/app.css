@@ -1,0 +1,197 @@
+@import 'tailwindcss';
+
+@source '../../vendor/laravel/framework/src/Illuminate/Pagination/resources/views/*.blade.php';
+@source '../../storage/framework/views/*.php';
+
+@theme {
+    --font-sans: 'Instrument Sans', ui-sans-serif, system-ui, sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji',
+        'Segoe UI Symbol', 'Noto Color Emoji';
+    --color-canvas: #f6f8fa;
+    --color-ink: #10233a;
+    --color-ink-muted: #4a5a70;
+    --color-sidebar: #102338;
+    --color-brand: #0f766e;
+    --color-brand-strong: #115e59;
+    --color-brand-soft: #e7f4f2;
+    --color-line: #dfe5ec;
+}
+
+@layer base {
+    :focus-visible {
+        outline: 2px solid var(--color-brand);
+        outline-offset: 2px;
+    }
+
+    [x-cloak] {
+        display: none !important;
+    }
+
+    dialog {
+        margin: auto;
+        color: var(--color-ink);
+    }
+
+    dialog::backdrop {
+        background: rgb(16 35 58 / 0.45);
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        *,
+        *::before,
+        *::after {
+            animation-duration: 0.01ms !important;
+            transition-duration: 0.01ms !important;
+            scroll-behavior: auto !important;
+        }
+    }
+}
+
+@layer components {
+    .card {
+        @apply rounded-xl border border-line bg-white;
+    }
+
+    .btn {
+        @apply inline-flex min-h-10 cursor-pointer items-center justify-center gap-2 rounded-lg px-4 py-2 text-sm font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-60;
+    }
+
+    .btn-sm {
+        @apply min-h-8 px-3 py-1.5;
+    }
+
+    .btn-primary {
+        @apply bg-brand text-white hover:bg-brand-strong;
+    }
+
+    .btn-secondary {
+        @apply border border-slate-300 bg-white text-ink hover:bg-canvas;
+    }
+
+    .btn-danger {
+        @apply border border-red-300 bg-white text-red-700 hover:bg-red-50;
+    }
+
+    .btn-danger-solid {
+        @apply bg-red-700 text-white hover:bg-red-800;
+    }
+
+    .label {
+        @apply mb-1 block text-sm font-medium;
+    }
+
+    .input {
+        @apply w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/30;
+    }
+
+    .field-error {
+        @apply mt-1 text-sm text-red-700;
+    }
+
+    .page-title {
+        @apply text-2xl font-bold;
+    }
+
+    .section-title {
+        @apply text-base font-semibold;
+    }
+
+    .badge {
+        @apply inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-semibold;
+    }
+
+    .badge-neutral {
+        @apply bg-slate-100 text-slate-700;
+    }
+
+    .badge-brand {
+        @apply bg-brand-soft text-brand-strong;
+    }
+
+    .badge-info {
+        @apply bg-sky-50 text-sky-800;
+    }
+
+    .badge-warning {
+        @apply bg-amber-100 text-amber-900;
+    }
+
+    .badge-danger {
+        @apply bg-red-100 text-red-800;
+    }
+
+    /* Positioned so visually hidden labels inside cells cannot widen the page. */
+    .table-wrap {
+        @apply relative overflow-x-auto;
+    }
+
+    .table {
+        @apply w-full text-left text-sm;
+    }
+
+    .table th {
+        @apply whitespace-nowrap border-b border-line px-4 py-3 text-xs font-semibold text-ink-muted;
+    }
+
+    .table td {
+        @apply border-b border-line px-4 py-3 align-middle;
+    }
+
+    .nav-link {
+        @apply flex min-h-9 items-center gap-3 rounded-lg px-3 py-2 text-sm text-slate-300 hover:bg-white/10 hover:text-white focus-visible:outline-teal-300;
+    }
+
+    .nav-link[aria-current='page'] {
+        @apply bg-white/10 font-semibold text-white shadow-[inset_3px_0_0_#2dd4bf];
+    }
+
+    /* Timeline segments: each state also carries a text label or icon. */
+    .seg {
+        @apply absolute inset-y-1 flex min-w-0 items-center gap-1 overflow-hidden rounded-md px-1.5 text-left text-xs;
+        container-type: inline-size;
+    }
+
+    .seg-available {
+        @apply cursor-pointer border border-dashed border-brand/60 bg-white text-brand-strong hover:bg-brand-soft;
+    }
+
+    .seg-booked {
+        @apply cursor-pointer bg-[#2b4a6f] text-white hover:bg-[#1e3a5f];
+    }
+
+    .seg-ongoing {
+        @apply cursor-pointer bg-brand text-white hover:bg-brand-strong;
+    }
+
+    .seg-past {
+        @apply border border-line bg-slate-50 text-slate-500;
+    }
+
+    .seg-unavailable {
+        @apply cursor-not-allowed border border-line bg-slate-100 text-slate-600;
+    }
+
+    .seg-outside {
+        @apply cursor-not-allowed text-slate-600;
+        background: repeating-linear-gradient(135deg, #e2e8f0 0 4px, #f1f5f9 4px 9px);
+    }
+
+    .seg-maintenance {
+        @apply cursor-not-allowed text-amber-950;
+        background: repeating-linear-gradient(135deg, #fde68a 0 4px, #fef3c7 4px 9px);
+    }
+
+    .drawer-panel {
+        margin: 0 0 0 auto;
+        height: 100dvh;
+        max-height: 100dvh;
+        width: min(26rem, 100vw);
+        max-width: 100vw;
+    }
+
+    .nav-drawer {
+        margin: 0 auto 0 0;
+        height: 100dvh;
+        max-height: 100dvh;
+        width: min(17rem, 85vw);
+    }
+}
