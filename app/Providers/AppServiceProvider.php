@@ -4,7 +4,9 @@ namespace App\Providers;
 
 use App\Contracts\MqttTransport;
 use App\Models\Report;
+use App\Models\Reservation;
 use App\Models\RoomIncident;
+use App\Observers\ReservationObserver;
 use App\Services\FakeMqttTransport;
 use App\Services\PhpMqttTransport;
 use Illuminate\Support\Facades\View;
@@ -28,6 +30,8 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        Reservation::observe(ReservationObserver::class);
+
         View::composer('layouts.admin', function ($view): void {
             $user = auth()->user();
             $role = $user?->role;

@@ -14,7 +14,7 @@ class DashboardDataController extends Controller
     public function __invoke(Request $request, ManagerDashboard $dashboard): JsonResponse
     {
         $user = $request->user();
-        $data = $dashboard->viewData($request, $user);
+        $data = $dashboard->viewData($request, $user, includeDoorRooms: false);
         $roomIds = $user->managedRooms()->pluck('rooms.id');
 
         return response()->json([

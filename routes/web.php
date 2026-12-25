@@ -14,6 +14,7 @@ use App\Http\Controllers\Auth\LoginController;
 use App\Http\Controllers\Auth\PasswordResetController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\DeviceController;
+use App\Http\Controllers\DoorStatusController;
 use App\Http\Controllers\Manager\CategoryController as ManagerCategoryController;
 use App\Http\Controllers\Manager\DashboardDataController as ManagerDashboardDataController;
 use App\Http\Controllers\Manager\DoorController as ManagerDoorController;
@@ -24,6 +25,7 @@ use App\Http\Controllers\Manager\ReservationController as ManagerReservationCont
 use App\Http\Controllers\Manager\RoomController as ManagerRoomController;
 use App\Http\Controllers\Manager\ScheduleController as ManagerScheduleController;
 use App\Http\Controllers\Manager\SearchController as ManagerSearchController;
+use App\Http\Controllers\ManualDoorController;
 use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\ReservationController;
 use App\Http\Controllers\RoomController;
@@ -61,6 +63,13 @@ Route::middleware('auth')->group(function (): void {
 
     Route::get('/ruangan', [RoomController::class, 'index'])->name('rooms.index');
     Route::get('/ruangan/{room}/ketersediaan', [RoomController::class, 'availability'])->name('rooms.availability');
+    Route::get('/ruangan/{room}/status-pintu', [DoorStatusController::class, 'room'])->name('rooms.door-status');
+    Route::get('/status-pintu/dasbor', [DoorStatusController::class, 'dashboard'])->name('door-status.dashboard');
+
+    Route::middleware(['role:Admin,Pengelola', 'can:controlLock,room'])->group(function (): void {
+        Route::get('/ruangan/{room}/kontrol-pintu', [ManualDoorController::class, 'status'])->name('doors.control.status');
+        Route::post('/ruangan/{room}/kontrol-pintu', [ManualDoorController::class, 'store'])->middleware('throttle:12,1')->name('doors.control.store');
+    });
 
     Route::get('/reservasi', [ReservationController::class, 'index'])->name('reservations.index');
     Route::get('/ruangan/{room}/reservasi/buat', [ReservationController::class, 'create'])->name('reservations.create');
@@ -190,8 +199,10 @@ Route::middleware('auth')->group(function (): void {
 
         Route::controller(DeviceController::class)->prefix('perangkat')->name('devices.')->group(function (): void {
             Route::get('/', 'index')->name('index');
+            Route::get('/status', 'status')->name('status');
             Route::post('/', 'store')->name('store');
             Route::get('/{device}', 'show')->name('show');
+            Route::get('/{device}/status-pintu', [DoorStatusController::class, 'device'])->name('door-status');
             Route::post('/{device}/pasangkan', 'pair')->name('pair');
             Route::post('/{device}/lepas', 'unpair')->name('unpair');
             Route::post('/{device}/nonaktifkan', 'deactivate')->name('deactivate');

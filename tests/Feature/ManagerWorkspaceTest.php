@@ -13,6 +13,7 @@ use App\Models\RoomPairing;
 use App\Models\User;
 use App\Notifications\CategoryAccessChanged;
 use App\Notifications\ReservationCancelled;
+use App\Services\DeviceTelemetry;
 use App\Services\FakeMqttTransport;
 use App\Services\RoomReservationService;
 use Carbon\CarbonImmutable;
@@ -264,4 +265,124 @@ it('dispatches manual unlock only for connected paired rooms within scope via fa
         ->post(route('manager.doors.unlock', $f['roomA']), ['alasan' => 'Coba lagi'])
         ->assertSessionHasErrors('buka_kunci');
     expect($fake->published)->toHaveCount(1);
+});
+
+it('authorizes manual commands without a reservation and waits for execution acknowledgement', function () {
+    $fake = new FakeMqttTransport;
+    $this->app->instance(MqttTransport::class, $fake);
+    $f = makeManagerFixture();
+    $admin = User::factory()->create(['role' => 'Admin', 'is_active' => true]);
+    $device = Device::create([
+        'device_id' => 'MANUAL-1', 'name' => 'Perangkat Manual', 'mqtt_client_id' => 'MANUAL-1',
+        'mqtt_username' => 'MANUAL-1', 'status' => 'online', 'last_heartbeat_at' => now('UTC'),
+        'last_sensor_at' => now('UTC'), 'door_state' => 'closed', 'is_active' => true,
+    ]);
+    RoomPairing::create(['room_id' => $f['roomA']->id, 'device_id' => $device->id, 'pairing_revision' => 3, 'paired_at' => now('UTC')]);
+    $data = ['action' => 'unlock', 'alasan' => 'Pemeriksaan ruangan'];
+
+    $this->actingAs($f['tenant'])->postJson(route('doors.control.store', $f['roomA']), $data)->assertForbidden();
+    $this->actingAs($f['managerB'])->postJson(route('doors.control.store', $f['roomA']), $data)->assertNotFound();
+    $this->actingAs($f['managerB'])->getJson(route('doors.control.status', $f['roomA']))->assertNotFound();
+    $response = $this->actingAs($admin)->postJson(route('doors.control.store', $f['roomA']), $data)->assertStatus(202);
+    $command = AccessCommand::where('command_id', $response->json('command_id'))->firstOrFail();
+    expect($fake->published)->toHaveCount(1)
+        ->and($fake->published[0]['topic'])->toBe('rooms/v1/devices/MANUAL-1/command')
+        ->and($fake->published[0]['payload'])->toHaveKeys(['command_id', 'action', 'pairing_revision', 'issued_at', 'expires_at'])
+        ->and($fake->published[0]['payload']['pairing_revision'])->toBe(3)
+        ->and($command->ack_status)->toBeNull();
+    $this->actingAs($f['managerA'])->postJson(route('doors.control.store', $f['roomA']), $data)->assertUnprocessable();
+    app(DeviceTelemetry::class)->ack('MANUAL-1', ['command_id' => $command->command_id, 'executed' => 'false']);
+    expect($command->fresh()->ack_status)->toBeNull();
+    app(DeviceTelemetry::class)->ack('MANUAL-1', ['command_id' => $command->command_id, 'accepted' => true]);
+    expect($command->fresh()->ackLabel())->toContain('Menunggu Eksekusi');
+    app(DeviceTelemetry::class)->ack('MANUAL-1', ['command_id' => $command->command_id, 'executed' => true]);
+    expect($command->fresh()->ack_status)->toBe('executed');
+    app(DeviceTelemetry::class)->ack('MANUAL-1', ['command_id' => $command->command_id, 'failed' => true]);
+    expect($command->fresh()->ack_status)->toBe('executed');
+    $this->assertDatabaseHas('activity_logs', ['actor_id' => $admin->id, 'action' => 'door.manual_unlock', 'outcome' => 'Berhasil']);
+    $this->actingAs($f['managerA'])->getJson(route('doors.control.status', $f['roomA']))
+        ->assertOk()->assertJsonPath('command.ack_status', 'executed')->assertJsonMissingPath('mqtt_password_encrypted');
+    $this->get(route('manager.rooms.edit', $f['roomA']))->assertOk()->assertSee('Buka Kunci')->assertSee('Kunci Pintu');
+    $this->actingAs($admin)->get(route('admin.devices.show', $device))->assertOk()->assertSee('Buka Kunci')->assertSee('Kunci Pintu');
+});
+
+it('disables unsupported lock commands and requires a fresh closed Hall reading when enabled', function () {
+    $fake = new FakeMqttTransport;
+    $this->app->instance(MqttTransport::class, $fake);
+    $f = makeManagerFixture();
+    $device = Device::create([
+        'device_id' => 'MANUAL-2', 'name' => 'Perangkat Kunci', 'mqtt_client_id' => 'MANUAL-2',
+        'mqtt_username' => 'MANUAL-2', 'status' => 'online', 'last_heartbeat_at' => now('UTC'),
+        'last_sensor_at' => now('UTC'), 'door_state' => 'closed', 'is_active' => true,
+    ]);
+    RoomPairing::create(['room_id' => $f['roomA']->id, 'device_id' => $device->id, 'pairing_revision' => 1, 'paired_at' => now('UTC')]);
+    $url = route('doors.control.store', $f['roomA']);
+    $data = ['action' => 'lock', 'alasan' => 'Mengamankan ruangan'];
+    $this->actingAs($f['managerA'])->postJson($url, $data)->assertUnprocessable();
+    config(['services.door_control.lock_supported_device_ids' => ['MANUAL-2']]);
+    $device->update(['door_state' => 'open']);
+    $this->postJson($url, $data)->assertUnprocessable();
+    $device->update(['door_state' => 'closed', 'last_sensor_at' => now('UTC')->subSeconds(Device::SENSOR_FRESH_SECONDS + 1)]);
+    $this->postJson($url, $data)->assertUnprocessable();
+    $device->update(['last_sensor_at' => now('UTC')->addMinute()]);
+    $this->postJson($url, $data)->assertUnprocessable();
+    $device->update(['last_sensor_at' => now('UTC')]);
+    $this->postJson($url, $data)->assertStatus(202);
+    expect($fake->published)->toHaveCount(1)->and($fake->published[0]['payload']['action'])->toBe('lock');
+});
+
+it('times out commands without falsely claiming success and rejects offline or unpaired controls', function () {
+    $fake = new FakeMqttTransport;
+    $this->app->instance(MqttTransport::class, $fake);
+    $f = makeManagerFixture();
+    $url = route('doors.control.store', $f['roomA']);
+    $data = ['action' => 'unlock', 'alasan' => 'Pemeriksaan'];
+    $this->actingAs($f['managerA'])->postJson($url, $data)->assertUnprocessable();
+    $device = Device::create([
+        'device_id' => 'MANUAL-3', 'name' => 'Perangkat Timeout', 'mqtt_client_id' => 'MANUAL-3',
+        'mqtt_username' => 'MANUAL-3', 'status' => 'offline', 'is_active' => true,
+    ]);
+    RoomPairing::create(['room_id' => $f['roomA']->id, 'device_id' => $device->id, 'pairing_revision' => 1, 'paired_at' => now('UTC')]);
+    $this->postJson($url, $data)->assertUnprocessable();
+    $device->update(['status' => 'online', 'last_heartbeat_at' => now('UTC')]);
+    $response = $this->postJson($url, $data)->assertStatus(202);
+    $this->travel(6)->seconds();
+    app(DeviceTelemetry::class)->expireManualCommands();
+    $command = AccessCommand::where('command_id', $response->json('command_id'))->firstOrFail();
+    expect($command->ack_status)->toBe('timeout')->and($command->status)->toBe('failed');
+    $this->getJson(route('doors.control.status', $f['roomA']))->assertJsonPath('command.ack_status', 'timeout');
+    $this->assertDatabaseHas('activity_logs', ['actor_id' => $f['managerA']->id, 'action' => 'door.manual_unlock', 'outcome' => 'Gagal']);
+    app(DeviceTelemetry::class)->ack('MANUAL-3', ['command_id' => $command->command_id, 'executed' => true]);
+    expect($command->fresh()->ack_status)->toBe('executed');
+    $this->postJson($url, $data)->assertStatus(202);
+});
+
+it('records rejected execution and surfaces uncertain broker failures without claiming success', function () {
+    $fake = new FakeMqttTransport;
+    $this->app->instance(MqttTransport::class, $fake);
+    $f = makeManagerFixture();
+    $device = Device::create([
+        'device_id' => 'MANUAL-4', 'name' => 'Perangkat Gagal', 'mqtt_client_id' => 'MANUAL-4',
+        'mqtt_username' => 'MANUAL-4', 'status' => 'online', 'last_heartbeat_at' => now('UTC'),
+        'last_sensor_at' => now('UTC'), 'door_state' => 'closed', 'is_active' => true,
+    ]);
+    RoomPairing::create(['room_id' => $f['roomA']->id, 'device_id' => $device->id, 'pairing_revision' => 1, 'paired_at' => now('UTC')]);
+    $data = ['action' => 'unlock', 'alasan' => 'Inspeksi'];
+    $url = route('doors.control.store', $f['roomA']);
+    $id = $this->actingAs($f['managerA'])->postJson($url, $data)->assertStatus(202)->json('command_id');
+    app(DeviceTelemetry::class)->ack('MANUAL-4', ['command_id' => $id, 'accepted' => true]);
+    app(DeviceTelemetry::class)->ack('MANUAL-4', ['command_id' => $id, 'accepted' => true, 'failed' => true]);
+    expect(AccessCommand::where('command_id', $id)->firstOrFail()->ack_status)->toBe('failed');
+    $this->assertDatabaseHas('activity_logs', ['actor_id' => $f['managerA']->id, 'action' => 'door.manual_unlock', 'outcome' => 'Gagal']);
+
+    $this->travel(6)->seconds();
+    $this->app->instance(MqttTransport::class, new class extends FakeMqttTransport
+    {
+        public function publish(string $topic, array $payload): void
+        {
+            throw new RuntimeException('broker unavailable');
+        }
+    });
+    $this->postJson($url, $data)->assertUnprocessable()->assertJsonPath('errors.buka_kunci.0', 'Hasil pengiriman tidak pasti. Periksa status perangkat sebelum mencoba lagi.');
+    expect(AccessCommand::latest('id')->firstOrFail()->ackLabel())->toBe('Gagal Kirim / Hasil Tidak Pasti');
 });

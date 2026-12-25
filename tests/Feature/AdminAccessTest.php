@@ -43,7 +43,7 @@ test('a guest is sent to sign in', function () {
     $this->get(route('admin.devices.index'))->assertRedirect(route('login'));
 });
 
-test('every Admin page renders Indonesian content without tenant codes or unlock controls', function () {
+test('every Admin page renders Indonesian content without exposing tenant codes', function () {
     $this->seed();
     $this->seed(DemoDashboardSeeder::class);
     $admin = User::query()->where('role', 'Admin')->firstOrFail();
@@ -67,7 +67,6 @@ test('every Admin page renders Indonesian content without tenant codes or unlock
 
         expect($content)->not->toContain($secret)
             ->not->toContain('Kode Putar')
-            ->not->toContain('Buka Kunci')
             ->not->toContain('validation.');
     }
 

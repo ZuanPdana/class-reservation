@@ -26,6 +26,8 @@
         @case('wifi') <path d="M3 9a14 14 0 0 1 18 0M6 12.5a9 9 0 0 1 12 0M9 16a4.5 4.5 0 0 1 6 0M12 19.5h.01"/> @break
         @case('wifi-off') <path d="M3 9a14 14 0 0 1 18 0M6 12.5a9 9 0 0 1 12 0M9 16a4.5 4.5 0 0 1 6 0M12 19.5h.01M4 3l16 18"/> @break
         @case('door') <path d="M6 21V4h10v17M4 21h16M13 12h.01"/> @break
+        @case('lock') <rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3"/> @break
+        @case('unlock') <rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 7-2.6M12 14v3"/> @break
         @case('key') <circle cx="8" cy="15" r="4"/><path d="m11 12 9-9M17 6l2 2M14 9l2 2"/> @break
         @case('info') <circle cx="12" cy="12" r="8.5"/><path d="M12 11v5M12 8h.01"/> @break
         @case('ban') <circle cx="12" cy="12" r="8.5"/><path d="m6 6 12 12"/> @break

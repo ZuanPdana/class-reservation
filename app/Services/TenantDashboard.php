@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\Room;
 use App\Models\User;
 use Illuminate\Http\Request;
 
@@ -16,7 +17,7 @@ class TenantDashboard
     /**
      * @return array<string, mixed>
      */
-    public function viewData(Request $request, User $tenant): array
+    public function viewData(Request $request, User $tenant, bool $includeDoorRooms = true): array
     {
         $categoryIds = $tenant->activeCategoryIds();
         $now = now('UTC');
@@ -39,6 +40,12 @@ class TenantDashboard
         return [
             ...$this->schedule->viewData($request, $tenant, 'tenant', null, $categoryIds),
             'hasCategories' => $categoryIds !== [],
+            'doorRooms' => ! $includeDoorRooms || $categoryIds === [] ? collect() : Room::query()
+                ->where('status', 'active')
+                ->whereIn('category_id', $categoryIds)
+                ->with('activePairing.device')
+                ->orderBy('name')
+                ->get(),
             'featured' => $featured,
             'myReservations' => $myReservations,
             'refreshedAt' => LocalTime::time(now()),

@@ -27,6 +27,18 @@
         Data terbaru gagal dimuat. Tampilan terakhir tetap ditampilkan. <button type="button" class="font-semibold underline" @click="refresh()">Coba Lagi</button>
     </div>
 
+    <section aria-labelledby="door-status-title">
+        <div class="mb-3 flex flex-wrap items-end justify-between gap-2">
+            <div>
+                <h2 id="door-status-title" class="section-title">Status Pintu</h2>
+                <p class="text-xs text-ink-muted">Konektivitas dan pembacaan sensor Hall diperbarui otomatis setiap 5 detik.</p>
+            </div>
+        </div>
+        <x-live-door-status :url="route('door-status.dashboard')">
+            @include('components.door-status-list', ['rooms' => $doorRooms, 'showIncidents' => false])
+        </x-live-door-status>
+    </section>
+
     <div data-region="metrics">
         @include('manager.dashboard.metrics')
     </div>

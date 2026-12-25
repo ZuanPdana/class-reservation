@@ -107,6 +107,17 @@
             </p>
         </div>
 
+        <div class="card p-5">
+            <h2 class="section-title">Status Pintu</h2>
+            <p class="mb-3 text-xs text-ink-muted">Status berdasarkan pembacaan sensor Hall.</p>
+            <x-live-door-status :url="route('rooms.door-status', $room)">
+                <x-door-status-room :room="$room" />
+            </x-live-door-status>
+            @can('controlLock', $room)
+                <div class="mt-4 border-t border-line pt-4"><x-manual-door-control :room="$room" /></div>
+            @endcan
+        </div>
+
         <div class="card p-5 text-sm">
             <h2 class="section-title">Ketentuan & Informasi Ruang</h2>
             @if ($room->description)

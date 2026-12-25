@@ -6,6 +6,7 @@ use App\Models\Device;
 use App\Models\Room;
 use App\Services\ActivityLogger;
 use App\Services\DeviceRegistry;
+use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -36,17 +37,17 @@ class DeviceController extends Controller
                 null => Device::query()->count(),
                 ...collect(self::STATUS_FILTERS)->map(fn (string $label, string $key): int => $this->filtered($key)->count())->all(),
             ],
-            'devices' => $this->filtered($status)
-                ->when($search !== '', function (Builder $query) use ($search): void {
-                    $term = '%'.addcslashes($search, '%_\\').'%';
-                    $query->where(fn (Builder $query) => $query->whereLike('name', $term)->orWhereLike('device_id', $term));
-                })
-                ->with('activePairing.room:id,name')
-                ->orderBy('name')
-                ->orderBy('id')
-                ->paginate(15)
-                ->withQueryString(),
+            'devices' => $this->devicePage($status, $search),
         ]);
+    }
+
+    public function status(Request $request): View
+    {
+        $status = $request->string('status')->toString();
+        $status = array_key_exists($status, self::STATUS_FILTERS) ? $status : null;
+        $search = $request->string('q')->trim()->toString();
+
+        return view('admin.devices.rows', ['devices' => $this->devicePage($status, $search)]);
     }
 
     public function store(Request $request, ActivityLogger $logger): RedirectResponse
@@ -171,6 +172,20 @@ class DeviceController extends Controller
             'kredensial-'.$device->device_id.'.txt',
             ['Content-Type' => 'text/plain; charset=UTF-8', 'Cache-Control' => 'no-store'],
         );
+    }
+
+    private function devicePage(?string $status, string $search): LengthAwarePaginator
+    {
+        return $this->filtered($status)
+            ->when($search !== '', function (Builder $query) use ($search): void {
+                $term = '%'.addcslashes($search, '%_\\').'%';
+                $query->where(fn (Builder $query) => $query->whereLike('name', $term)->orWhereLike('device_id', $term));
+            })
+            ->with('activePairing.room:id,name')
+            ->orderBy('name')
+            ->orderBy('id')
+            ->paginate(15)
+            ->withQueryString();
     }
 
     private function filtered(?string $status): Builder

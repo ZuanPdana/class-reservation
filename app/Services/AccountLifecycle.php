@@ -14,6 +14,8 @@ use Illuminate\Support\Str;
 
 class AccountLifecycle
 {
+    public function __construct(private ReservationSchedulePublisher $schedulePublisher) {}
+
     /**
      * Current and future bookings owned by the account.
      *
@@ -62,6 +64,7 @@ class AccountLifecycle
                 ->where('starts_at', '>', now())
                 ->pluck('id');
 
+            $roomIds = Reservation::query()->whereIn('id', $future)->distinct()->pluck('room_id')->all();
             Reservation::query()->whereIn('id', $future)->update([
                 'status' => 'cancelled',
                 'cancellation_reason' => 'Akun dinonaktifkan oleh Admin',
@@ -69,6 +72,7 @@ class AccountLifecycle
                 'cancelled_at' => now('UTC'),
             ]);
             AccessGrant::query()->whereIn('reservation_id', $future)->update(['status' => 'cancelled']);
+            $this->schedulePublisher->afterCommit($roomIds);
 
             $grantIds = AccessGrant::query()
                 ->where('user_id', $user->id)

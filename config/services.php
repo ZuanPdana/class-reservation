@@ -14,6 +14,10 @@ return [
     |
     */
 
+    'door_control' => [
+        'lock_supported_device_ids' => array_filter(array_map('trim', explode(',', env('DOOR_LOCK_SUPPORTED_DEVICE_IDS', '')))),
+    ],
+
     'postmark' => [
         'key' => env('POSTMARK_API_KEY'),
     ],

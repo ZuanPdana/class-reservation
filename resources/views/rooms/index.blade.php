@@ -64,6 +64,7 @@
             <a href="{{ route('rooms.index') }}" class="btn btn-secondary mt-3">Atur Ulang Filter</a>
         </div>
     @else
+        <x-live-door-status :url="route('door-status.dashboard')">
         <div class="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             @foreach ($rooms as $room)
                 @php
@@ -81,6 +82,7 @@
                             @if ($room->capacity) · Kapasitas {{ $room->capacity }} orang @endif
                         </p>
                     </div>
+                    <x-door-status-room :room="$room" />
                     @if ($room->description)
                         <p class="text-sm text-ink-muted">{{ \Illuminate\Support\Str::limit($room->description, 110) }}</p>
                     @endif
@@ -102,6 +104,7 @@
                 </article>
             @endforeach
         </div>
+        </x-live-door-status>
 
         @if ($scheduleData)
             <section class="mt-6" aria-labelledby="schedule-title">

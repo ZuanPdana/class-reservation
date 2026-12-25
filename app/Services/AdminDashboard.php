@@ -7,6 +7,7 @@ use App\Models\Device;
 use App\Models\EmqxConfig;
 use App\Models\Report;
 use App\Models\Reservation;
+use App\Models\Room;
 use App\Models\RoomIncident;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\Request;
@@ -25,13 +26,14 @@ class AdminDashboard
     /**
      * @return array<string, mixed>
      */
-    public function viewData(Request $request): array
+    public function viewData(Request $request, bool $includeDoorRooms = true): array
     {
         $trendDays = $request->integer('tren') === 30 ? 30 : 7;
 
         return [
             ...$this->schedule->viewData($request),
             'metrics' => $this->metrics(),
+            'doorRooms' => $includeDoorRooms ? Room::query()->with('activePairing.device')->orderBy('name')->get() : collect(),
             'queue' => $this->actionQueue(),
             'trendDays' => $trendDays,
             'trend' => $this->trend($trendDays),

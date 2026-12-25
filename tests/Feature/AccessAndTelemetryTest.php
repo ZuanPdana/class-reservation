@@ -171,7 +171,71 @@ it('caps temporary grant expiry at the next booking start time', function () {
         ->toBe(CarbonImmutable::create(2026, 12, 25, 10, 0, 0, 'Asia/Jakarta')->utc()->toIso8601String());
 });
 
-it('runs the full door-left-open incident lifecycle ignoring duplicate/stale events and marks offline sensor unknown', function () {
+it('opens one incident and notifies managers when a fresh open reading exceeds the room grace period', function () {
+    $f = makeAccessFixture();
+    $slotEnd = CarbonImmutable::create(2026, 12, 25, 10, 0, 0, 'Asia/Jakarta')->utc();
+    $reservation = Reservation::create([
+        'reference' => 'RSV-GRACE', 'room_id' => $f['room']->id, 'owner_id' => $f['tenantA']->id,
+        'starts_at' => $slotEnd->subHour(), 'ends_at' => $slotEnd, 'status' => 'confirmed', 'access_mode' => 'enter',
+    ]);
+    $this->travelTo($slotEnd->addSeconds(29));
+    $f['device']->update([
+        'last_heartbeat_at' => now('UTC'),
+        'last_sensor_at' => $slotEnd->subMinute(),
+        'door_state' => 'open',
+    ]);
+    $telemetry = app(DeviceTelemetry::class);
+
+    $telemetry->checkOverdueOpenDoors(CarbonImmutable::instance(now('UTC')));
+    expect(RoomIncident::where('room_id', $f['room']->id)->where('status', 'open')->count())->toBe(0);
+
+    $incidentTime = $slotEnd->addSeconds(30);
+    $telemetry->checkOverdueOpenDoors($incidentTime);
+    $telemetry->checkOverdueOpenDoors($incidentTime->addSeconds(5));
+
+    $incident = RoomIncident::where('room_id', $f['room']->id)->where('status', 'open')->firstOrFail();
+    expect($incident->reservation_id)->toBe($reservation->id)
+        ->and($f['manager']->unreadNotifications()->count())->toBe(1);
+});
+
+it('does not create an open-door incident from a stale Hall reading', function () {
+    $f = makeAccessFixture();
+    $moment = CarbonImmutable::create(2026, 12, 25, 10, 6, 0, 'Asia/Jakarta')->utc();
+    Reservation::create([
+        'reference' => 'RSV-STALE', 'room_id' => $f['room']->id, 'owner_id' => $f['tenantA']->id,
+        'starts_at' => $moment->subHour(), 'ends_at' => $moment->subMinutes(5), 'status' => 'confirmed', 'access_mode' => 'enter',
+    ]);
+    $this->travelTo($moment);
+    $f['device']->update([
+        'last_heartbeat_at' => now('UTC'),
+        'last_sensor_at' => $moment->subSeconds(Device::SENSOR_FRESH_SECONDS + 1),
+        'door_state' => 'open',
+    ]);
+
+    app(DeviceTelemetry::class)->checkOverdueOpenDoors(CarbonImmutable::instance(now('UTC')));
+
+    expect(RoomIncident::where('room_id', $f['room']->id)->where('status', 'open')->count())->toBe(0)
+        ->and($f['manager']->unreadNotifications()->count())->toBe(0);
+});
+
+it('scopes live door readings to the current manager and tenant room permissions', function () {
+    $f = makeAccessFixture();
+    $otherCategory = Category::create(['name' => 'Kategori Rahasia', 'slug' => 'kategori-rahasia', 'is_active' => true]);
+    $otherRoom = Room::create([
+        'code' => 'RAHASIA-1', 'name' => 'Ruang Rahasia', 'category_id' => $otherCategory->id,
+        'status' => 'active', 'access_mode' => 'enter', 'booking_window_days' => 30,
+        'minimum_notice_minutes' => 0, 'cutoff_minutes' => 0, 'max_duration_minutes' => 120, 'door_grace_seconds' => 30,
+    ]);
+
+    $this->actingAs($f['manager'])->get(route('door-status.dashboard'))
+        ->assertOk()->assertSee('Lab Akses')->assertDontSee('Ruang Rahasia');
+    $this->actingAs($f['tenantA'])->get(route('door-status.dashboard'))
+        ->assertOk()->assertSee('Lab Akses')->assertDontSee('Ruang Rahasia');
+    $this->actingAs($f['tenantA'])->get(route('rooms.door-status', $otherRoom))->assertNotFound();
+    $this->actingAs($f['manager'])->get(route('rooms.door-status', $otherRoom))->assertNotFound();
+});
+
+it('runs the door incident lifecycle while keeping recent Hall state separate from connectivity', function () {
     $f = makeAccessFixture();
     $telemetry = app(DeviceTelemetry::class);
 
@@ -186,14 +250,14 @@ it('runs the full door-left-open incident lifecycle ignoring duplicate/stale eve
 
     $openAt = $slotEnd->addSeconds(45);
     $telemetry->sensor('ESP-T1', [
-        'event_id' => 'evt-open-1', 'sensor_change' => 'open', 'event_type' => 'door_left_open', 'observed_at' => $openAt->toIso8601String(),
+        'event_id' => 'evt-open-1', 'sensor_change' => 'open', 'event_type' => 'sensor_change', 'observed_at' => $openAt->toIso8601String(),
     ]);
     // Duplicate event_id & second open event must NOT create a second incident.
     $telemetry->sensor('ESP-T1', [
-        'event_id' => 'evt-open-1', 'sensor_change' => 'open', 'event_type' => 'door_left_open', 'observed_at' => $openAt->addSeconds(5)->toIso8601String(),
+        'event_id' => 'evt-open-1', 'sensor_change' => 'open', 'event_type' => 'sensor_change', 'observed_at' => $openAt->addSeconds(5)->toIso8601String(),
     ]);
     $telemetry->sensor('ESP-T1', [
-        'event_id' => 'evt-open-2', 'sensor_change' => 'open', 'event_type' => 'door_left_open', 'observed_at' => $openAt->addSeconds(15)->toIso8601String(),
+        'event_id' => 'evt-open-2', 'sensor_change' => 'open', 'event_type' => 'sensor_change', 'observed_at' => $openAt->addSeconds(15)->toIso8601String(),
     ]);
 
     expect(RoomIncident::where('room_id', $f['room']->id)->where('status', 'open')->count())->toBe(1);
@@ -217,7 +281,10 @@ it('runs the full door-left-open incident lifecycle ignoring duplicate/stale eve
     expect(RoomIncident::where('room_id', $f['room']->id)->where('status', 'open')->count())->toBe(0);
     expect(RoomIncident::where('room_id', $f['room']->id)->where('status', 'resolved')->count())->toBe(1);
 
-    // Offline device shows unknown sensor state.
+    // Connectivity and the latest Hall reading are displayed separately.
     $f['device']->update(['status' => 'offline', 'last_heartbeat_at' => now('UTC')->subMinutes(10)]);
-    expect($f['device']->fresh()->doorStateLabel())->toBe('Kondisi Belum Diketahui');
+    expect($f['device']->fresh()->doorStateLabel())->toBe('Pintu Tertutup');
+
+    $this->travelTo(now('UTC')->addSeconds(Device::SENSOR_FRESH_SECONDS + 1));
+    expect($f['device']->fresh()->doorStateLabel())->toBe('Status Tidak Diketahui');
 });

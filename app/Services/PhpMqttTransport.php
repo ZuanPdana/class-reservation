@@ -6,10 +6,16 @@ use App\Contracts\MqttTransport;
 use Illuminate\Support\Facades\File;
 use PhpMqtt\Client\ConnectionSettings;
 use PhpMqtt\Client\MqttClient;
+use PhpMqtt\Client\Repositories\MemoryRepository;
+use RuntimeException;
 
 class PhpMqttTransport implements MqttTransport
 {
     private ?MqttClient $client = null;
+
+    private ?MemoryRepository $publisherRepository = null;
+
+    private bool $subscribed = false;
 
     public function testConnection(?BrokerSettings $settings = null): bool
     {
@@ -27,12 +33,21 @@ class PhpMqttTransport implements MqttTransport
 
     public function publish(string $topic, array $payload): void
     {
-        $client = $this->client();
+        $client = $this->client(publisherOnly: true);
         $client->publish($topic, json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR), 1, false);
+
+        if ($this->publisherRepository && ! $this->subscribed) {
+            $client->loop(true, true, 5);
+            if ($this->publisherRepository->countPendingOutgoingMessages() > 0) {
+                $this->disconnect();
+                throw new RuntimeException('MQTT broker did not acknowledge the publication.');
+            }
+        }
     }
 
     public function subscribe(string $topicFilter, callable $handler): void
     {
+        $this->subscribed = true;
         $this->client()->subscribe(
             $topicFilter,
             function (string $topic, string $message) use ($handler): void {
@@ -57,20 +72,24 @@ class PhpMqttTransport implements MqttTransport
     {
         $client = $this->client;
         $this->client = null;
+        $this->publisherRepository = null;
+        $this->subscribed = false;
         $client?->disconnect();
     }
 
-    private function client(): MqttClient
+    private function client(bool $publisherOnly = false): MqttClient
     {
         if ($this->client) {
             return $this->client;
         }
 
         $settings = BrokerSettings::current();
+        $this->publisherRepository = $publisherOnly ? new MemoryRepository : null;
         $client = new MqttClient(
             (string) $settings->host,
             $settings->port,
-            (string) config('emqx.client_id'),
+            (string) config('emqx.client_id').($publisherOnly ? '-pub-'.bin2hex(random_bytes(6)) : ''),
+            repository: $this->publisherRepository,
         );
         $client->connect($this->connectionSettings($settings), true);
 

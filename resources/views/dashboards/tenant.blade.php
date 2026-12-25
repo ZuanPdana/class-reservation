@@ -31,6 +31,16 @@
         @include('tenant.dashboard.featured')
     </div>
 
+    <section aria-labelledby="door-status-title">
+        <div class="mb-3">
+            <h2 id="door-status-title" class="section-title">Status Pintu</h2>
+            <p class="text-xs text-ink-muted">Konektivitas dan pembacaan sensor Hall diperbarui otomatis setiap 5 detik.</p>
+        </div>
+        <x-live-door-status :url="route('door-status.dashboard')">
+            @include('components.door-status-list', ['rooms' => $doorRooms, 'showIncidents' => false])
+        </x-live-door-status>
+    </section>
+
     <div class="grid gap-6 lg:grid-cols-12">
         <section class="min-w-0 lg:col-span-8" aria-labelledby="schedule-title">
             @if (! $hasCategories)

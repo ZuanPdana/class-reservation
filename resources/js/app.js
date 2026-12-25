@@ -246,6 +246,18 @@ function replaceRegion(element, html) {
     }
 }
 
+async function fetchHtml(url) {
+    const response = await fetch(url, { headers: { Accept: 'text/html', 'X-Requested-With': 'XMLHttpRequest' } });
+    if (response.status === 401 || response.status === 419) {
+        window.location.reload();
+    }
+    if (!response.ok) {
+        throw new Error(String(response.status));
+    }
+
+    return response.text();
+}
+
 async function fetchJson(url, signal) {
     const response = await fetch(url, { headers: { Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest' }, signal });
     if (response.status === 401 || response.status === 419) {
@@ -459,6 +471,111 @@ Alpine.data('liveDashboard', (url, refreshedAt) => ({
     },
 }));
 
+/* Refreshes Hall sensor status independently from the slower dashboard data poll. */
+Alpine.data('liveDoorStatus', (url) => ({
+    failed: false,
+    busy: false,
+    timer: null,
+
+    init() {
+        this.refresh();
+        document.addEventListener('visibilitychange', () => {
+            if (document.visibilityState === 'visible') {
+                this.refresh();
+            } else {
+                clearTimeout(this.timer);
+            }
+        });
+        window.addEventListener('online', () => this.refresh());
+    },
+
+    schedule() {
+        clearTimeout(this.timer);
+        if (document.visibilityState === 'visible') {
+            this.timer = setTimeout(() => this.refresh(), 5000);
+        }
+    },
+
+    async refresh() {
+        if (this.busy) {
+            return;
+        }
+
+        this.busy = true;
+        clearTimeout(this.timer);
+
+        try {
+            const html = await fetchHtml(url);
+            const parsed = new DOMParser().parseFromString(html, 'text/html');
+            const incomingList = parsed.querySelector('[data-door-status-list]');
+            const currentList = this.$el.querySelector('[data-door-status-list]');
+            if (incomingList && currentList) {
+                replaceRegion(currentList, incomingList.innerHTML);
+            }
+
+            parsed.querySelectorAll('[data-door-status-id]').forEach((incoming) => {
+                const id = Number(incoming.dataset.doorStatusId);
+                if (!Number.isInteger(id)) {
+                    return;
+                }
+
+                document.querySelectorAll('[data-door-status-id="' + id + '"]').forEach((current) => {
+                    replaceRegion(current, incoming.innerHTML);
+                });
+            });
+            this.failed = false;
+        } catch {
+            this.failed = true;
+        } finally {
+            this.busy = false;
+            this.schedule();
+        }
+    },
+}));
+
+Alpine.data('liveHtmlRegion', (url) => ({
+    failed: false,
+    busy: false,
+    timer: null,
+
+    init() {
+        this.refresh();
+        document.addEventListener('visibilitychange', () => {
+            if (document.visibilityState === 'visible') {
+                this.refresh();
+            } else {
+                clearTimeout(this.timer);
+            }
+        });
+        window.addEventListener('online', () => this.refresh());
+    },
+
+    schedule() {
+        clearTimeout(this.timer);
+        if (document.visibilityState === 'visible') {
+            this.timer = setTimeout(() => this.refresh(), 5000);
+        }
+    },
+
+    async refresh() {
+        if (this.busy) {
+            return;
+        }
+
+        this.busy = true;
+        clearTimeout(this.timer);
+        try {
+            replaceRegion(this.$refs.region, await fetchHtml(url));
+            this.failed = false;
+        } catch {
+            this.failed = true;
+        } finally {
+            this.busy = false;
+            this.schedule();
+        }
+    },
+}));
+
 /* Owner-only live access code fetcher. Never writes codes to URLs or persistent browser storage. */
 Alpine.data('accessCodeCard', (url, initialState, initialLabel, initialMessage) => ({
     state: initialState,
@@ -551,6 +668,104 @@ Alpine.data('accessCodeCard', (url, initialState, initialLabel, initialMessage) 
             }, 1000);
         } else if (this.state === 'not_yet_active' || this.state === 'disconnected') {
             this.timer = setTimeout(() => this.refresh(), 15_000);
+        }
+    },
+}));
+
+Alpine.data('manualDoorControl', (statusUrl, commandUrl) => ({
+    state: { connectivity: 'Memuat...', door: 'Status Tidak Diketahui', sensor_at: 'Memuat...' },
+    ready: false,
+    sending: false,
+    error: false,
+    message: '',
+    action: 'unlock',
+    reason: '',
+    ownCommand: null,
+    timer: null,
+    busy: false,
+    visibilityHandler: null,
+    refreshFailed: false,
+
+    init() {
+        this.visibilityHandler = () => {
+            if (document.visibilityState === 'visible') this.refresh();
+            else clearTimeout(this.timer);
+        };
+        document.addEventListener('visibilitychange', this.visibilityHandler);
+        this.refresh();
+    },
+    destroy() {
+        clearTimeout(this.timer);
+        document.removeEventListener('visibilitychange', this.visibilityHandler);
+    },
+    schedule() {
+        clearTimeout(this.timer);
+        if (document.visibilityState === 'visible') this.timer = setTimeout(() => this.refresh(), 5000);
+    },
+    async refresh() {
+        if (this.busy) return;
+        this.busy = true;
+        clearTimeout(this.timer);
+        try {
+            const response = await fetch(statusUrl, { headers: { Accept: 'application/json' }, cache: 'no-store' });
+            if (!response.ok) throw new Error('status');
+            this.state = await response.json();
+            this.ready = true;
+            if (this.refreshFailed) {
+                this.refreshFailed = false;
+                this.message = '';
+                this.error = false;
+            }
+            const command = this.state.command;
+            if (command && command.id === this.ownCommand) {
+                if (command.ack_status === 'executed') {
+                    this.message = 'Perangkat mengonfirmasi perintah telah dieksekusi. Posisi kunci fisik belum terverifikasi.';
+                    this.error = false;
+                    this.ownCommand = null;
+                } else if (['rejected', 'failed', 'timeout'].includes(command.ack_status) || command.result.includes('Waktu Habis')) {
+                    this.message = 'Perintah gagal atau waktu konfirmasi habis: ' + command.result + '.';
+                    this.error = true;
+                    this.ownCommand = null;
+                }
+            }
+        } catch {
+            this.ready = false;
+            this.refreshFailed = true;
+            this.error = true;
+            this.message = 'Status perangkat gagal diperbarui. Kontrol dinonaktifkan sementara.';
+        } finally {
+            this.busy = false;
+            this.schedule();
+        }
+    },
+    choose(action) {
+        this.action = action;
+        this.reason = '';
+        this.$refs.confirm.showModal();
+    },
+    async send() {
+        if (this.sending) return;
+        this.sending = true;
+        this.error = false;
+        this.message = 'Mengirim perintah...';
+        try {
+            const response = await fetch(commandUrl, {
+                method: 'POST',
+                headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').content },
+                body: JSON.stringify({ action: this.action, alasan: this.reason }),
+            });
+            const data = await response.json();
+            if (!response.ok) throw new Error(Object.values(data.errors ?? {}).flat()[0] ?? data.message ?? 'Perintah ditolak.');
+            this.ownCommand = data.command_id;
+            this.message = data.message;
+            this.$refs.confirm.close();
+        } catch (error) {
+            this.error = true;
+            this.message = error instanceof TypeError ? 'Hasil pengiriman tidak pasti. Periksa status sebelum mencoba lagi.' : error.message;
+            this.$refs.confirm.close();
+        } finally {
+            this.sending = false;
+            await this.refresh();
         }
     },
 }));

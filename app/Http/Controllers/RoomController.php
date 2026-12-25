@@ -46,6 +46,7 @@ class RoomController extends Controller
             })
             ->with([
                 'category:id,name',
+                'activePairing.device',
                 'operatingHours' => fn ($q) => $q->where('day_of_week', $date->dayOfWeek)->orderBy('starts_at'),
                 'scheduleExceptions' => fn ($q) => $q->whereDate('date', $date->toDateString()),
             ])

@@ -69,7 +69,7 @@ class ReservationController extends Controller
         $startTimes = $schedule->startTimes($room, $date, $duration);
 
         return view('reservations.create', [
-            'room' => $room->load(['category:id,name', 'operatingHours' => fn ($q) => $q->orderBy('day_of_week')->orderBy('starts_at')]),
+            'room' => $room->load(['category:id,name', 'activePairing.device', 'operatingHours' => fn ($q) => $q->orderBy('day_of_week')->orderBy('starts_at')]),
             'date' => $date,
             'duration' => $duration,
             'start' => $start,

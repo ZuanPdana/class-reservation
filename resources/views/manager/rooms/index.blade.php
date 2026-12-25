@@ -91,6 +91,7 @@
                                 </span>
                             </td>
                             <td class="whitespace-nowrap text-right">
+                                <div class="mb-3 text-left whitespace-normal"><x-manual-door-control :room="$room" /></div>
                                 <div class="flex justify-end gap-1.5">
                                     <a href="{{ route('manager.rooms.schedule', $room) }}" class="btn btn-secondary btn-sm">Jadwal</a>
                                     <a href="{{ route('manager.rooms.edit', $room) }}" class="btn btn-secondary btn-sm">Ubah</a>

@@ -129,21 +129,33 @@ class Device extends Model
 
     public function hasFreshSensorReading(): bool
     {
-        return $this->isConnected()
+        return $this->is_active
             && $this->last_sensor_at !== null
             && $this->last_sensor_at->gte(now()->subSeconds(self::SENSOR_FRESH_SECONDS));
+    }
+
+    public function supportsManualLock(): bool
+    {
+        return in_array($this->device_id, config('services.door_control.lock_supported_device_ids', []), true);
+    }
+
+    public function hasFreshClosedDoorReading(): bool
+    {
+        return $this->hasFreshSensorReading()
+            && $this->last_sensor_at->lte(now('UTC'))
+            && $this->door_state === 'closed';
     }
 
     public function doorStateLabel(): string
     {
         if (! $this->hasFreshSensorReading()) {
-            return 'Kondisi Belum Diketahui';
+            return 'Status Tidak Diketahui';
         }
 
         return match ($this->door_state) {
             'open' => 'Pintu Terbuka',
             'closed' => 'Pintu Tertutup',
-            default => 'Kondisi Belum Diketahui',
+            default => 'Status Tidak Diketahui',
         };
     }
 

@@ -9,6 +9,7 @@ use App\Models\RoomIncident;
 use App\Services\ManualUnlockService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\View\View;
 
 class DoorController extends Controller
@@ -60,7 +61,7 @@ class DoorController extends Controller
 
     public function unlock(Request $request, Room $room, ManualUnlockService $unlockService): RedirectResponse
     {
-        abort_unless($request->user()->managesRoom($room), 404);
+        Gate::authorize('controlLock', $room);
 
         $validated = $request->validate([
             'alasan' => ['required', 'string', 'max:500'],

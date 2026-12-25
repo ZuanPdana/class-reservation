@@ -6,15 +6,11 @@
 @use('App\Services\LocalTime')
 @php
     $pairing = $device->activePairing;
-    $connected = $device->isConnected();
 @endphp
 <a href="{{ route('admin.devices.index') }}" class="inline-flex items-center gap-1 text-sm font-semibold text-brand hover:underline"><x-icon name="chevron-left" class="size-4" /> Kembali ke daftar perangkat</a>
 <div class="mt-2 flex flex-wrap items-center gap-3">
     <h1 class="page-title">{{ $device->name }}</h1>
     <span class="font-mono text-sm text-ink-muted">{{ $device->device_id }}</span>
-    <span @class(['badge', 'badge-brand' => $connected, 'badge-neutral' => ! $device->is_active, 'badge-danger' => $device->is_active && ! $connected])>
-        <x-icon :name="$connected ? 'wifi' : 'wifi-off'" class="size-3.5" />{{ $device->connectivityLabel() }}
-    </span>
 </div>
 
 <div class="mt-4 grid gap-6 lg:grid-cols-2">
@@ -22,7 +18,6 @@
         <h2 id="status-title" class="section-title">Status perangkat</h2>
         <dl class="mt-3 grid grid-cols-[10rem_1fr] gap-y-2 text-sm">
             <dt class="text-ink-muted">Pasangan</dt><dd>{{ $pairing ? $pairing->room->name : 'Belum Dipasangkan' }}</dd>
-            <dt class="text-ink-muted">Konektivitas</dt><dd>{{ $device->connectivityLabel() }}</dd>
             <dt class="text-ink-muted">Heartbeat terakhir</dt><dd class="tabular-nums">{{ $device->last_heartbeat_at ? LocalTime::dateTime($device->last_heartbeat_at) : 'Belum pernah' }}</dd>
             <dt class="text-ink-muted">Provisioning</dt><dd>{{ $device->provisioningLabel() }}</dd>
             <dt class="text-ink-muted">Firmware</dt><dd>{{ $device->firmware_version ?: 'Tidak diketahui' }}</dd>
@@ -31,16 +26,22 @@
 
     <section class="card p-5" aria-labelledby="sensor-title">
         <h2 id="sensor-title" class="section-title">Sensor pintu dan perintah</h2>
-        <p class="mt-3 text-lg font-semibold">{{ $device->doorStateLabel() }}</p>
-        <p class="text-sm text-ink-muted tabular-nums">
-            Pengamatan sensor Hall terakhir: {{ $device->last_sensor_at ? LocalTime::dateTime($device->last_sensor_at) : 'belum ada' }}
-        </p>
+        <div x-data="liveHtmlRegion(@js(route('admin.devices.door-status', $device)))" class="mt-3">
+            <div x-ref="region"><x-door-status :device="$device" /></div>
+            <p x-show="failed" x-cloak class="mt-2 text-xs font-medium text-red-700" role="status">Status perangkat gagal diperbarui.</p>
+        </div>
+        @if ($pairing)
+            <div class="mt-4 border-t border-line pt-4"><x-manual-door-control :room="$pairing->room" /></div>
+        @else
+            <p class="mt-3 text-xs text-ink-muted">Kontrol kunci tidak tersedia karena perangkat belum dipasangkan.</p>
+            <div class="mt-2 flex flex-wrap gap-2"><button type="button" class="btn btn-primary btn-sm" disabled><x-icon name="unlock" class="size-4" /> Buka Kunci</button><button type="button" class="btn btn-danger-solid btn-sm" disabled><x-icon name="lock" class="size-4" /> Kunci Pintu</button></div>
+        @endif
         <dl class="mt-3 grid grid-cols-[10rem_1fr] gap-y-2 border-t border-line pt-3 text-sm">
             <dt class="text-ink-muted">Perintah terakhir</dt><dd>{{ $command ? $command->action.' · '.LocalTime::dateTime($command->issued_at) : 'Belum ada' }}</dd>
             <dt class="text-ink-muted">Pengakuan broker</dt><dd>{{ $command?->published_at ? LocalTime::dateTime($command->published_at) : 'Belum ada' }}</dd>
             <dt class="text-ink-muted">Hasil perintah</dt><dd>{{ $command ? ($command->acknowledged_at ? ucfirst($command->status).' · '.LocalTime::dateTime($command->acknowledged_at) : ucfirst($command->status)) : 'Belum ada' }}</dd>
         </dl>
-        <p class="mt-3 flex items-start gap-2 text-xs text-ink-muted"><x-icon name="info" class="size-4" /> Pengakuan broker, hasil perintah, dan posisi pintu adalah fakta terpisah. Sensor Hall tidak memastikan posisi kunci. Buka kunci manual hanya dilakukan Pengelola ruangan.</p>
+        <p class="mt-3 flex items-start gap-2 text-xs text-ink-muted"><x-icon name="info" class="size-4" /> Pengakuan broker, hasil perintah, dan posisi pintu adalah fakta terpisah. Sensor Hall tidak memastikan posisi kunci. Kontrol manual hanya tersedia untuk Admin dan Pengelola yang berwenang.</p>
     </section>
 
     <section class="card p-5" aria-labelledby="pairing-title">

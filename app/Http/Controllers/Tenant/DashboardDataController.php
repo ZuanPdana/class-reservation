@@ -12,7 +12,7 @@ class DashboardDataController extends Controller
     public function __invoke(Request $request, TenantDashboard $dashboard): JsonResponse
     {
         $user = $request->user();
-        $data = $dashboard->viewData($request, $user);
+        $data = $dashboard->viewData($request, $user, includeDoorRooms: false);
 
         return response()->json([
             'refreshedAt' => $data['refreshedAt'],

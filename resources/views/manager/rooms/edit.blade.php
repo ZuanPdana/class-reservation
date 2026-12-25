@@ -15,6 +15,15 @@
     </div>
 </div>
 
+<section class="card mt-4 max-w-3xl p-5" aria-labelledby="door-status-title">
+    <h2 id="door-status-title" class="section-title">Status Pintu</h2>
+    <p class="mb-3 text-xs text-ink-muted">Status berdasarkan pembacaan sensor Hall dan diperbarui otomatis setiap 5 detik.</p>
+    <x-live-door-status :url="route('rooms.door-status', $room)">
+        <x-door-status-room :room="$room" />
+    </x-live-door-status>
+    <div class="mt-4 border-t border-line pt-4"><x-manual-door-control :room="$room" /></div>
+</section>
+
 <form method="POST" action="{{ route('manager.rooms.update', $room) }}" class="card mt-4 grid max-w-3xl gap-5 p-5">
     @csrf
     @method('PUT')

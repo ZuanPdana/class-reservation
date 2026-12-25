@@ -22,13 +22,17 @@ class ManagerDashboard
     /**
      * @return array<string, mixed>
      */
-    public function viewData(Request $request, User $manager): array
+    public function viewData(Request $request, User $manager, bool $includeDoorRooms = true): array
     {
         $roomIds = $manager->managedRooms()->pluck('rooms.id')->map(fn ($id): int => (int) $id)->all();
         $categoryIds = $manager->managedCategories()->pluck('categories.id')->map(fn ($id): int => (int) $id)->all();
 
         return [
             ...$this->schedule->viewData($request, $manager, 'manager', $roomIds, $categoryIds ?: null),
+            'doorRooms' => $includeDoorRooms ? Room::query()->whereIn('id', $roomIds)
+                ->with('activePairing.device')
+                ->orderBy('name')
+                ->get() : collect(),
             'metrics' => $this->metrics($manager, $roomIds),
             'queue' => $this->actionQueue($manager, $roomIds),
             'activity' => rescue(fn () => AccessLog::query()

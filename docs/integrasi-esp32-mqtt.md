@@ -11,7 +11,7 @@ Dokumen ini menjadi spesifikasi masa depan untuk ESP32. Implementasi firmware, k
 
 ## Kontrak MQTT
 
-Semua pesan JSON menggunakan format UTC ISO 8601. QoS 1 untuk semua komunikasi akses dan peristiwa kritis. Pesan keypad, hasil, perintah, dan ACK tidak dipertahankan (`retain=false`).
+Waktu dalam pesan JSON menggunakan UTC ISO 8601, kecuali `schedule` yang menggunakan Unix milidetik UTC. QoS 1 untuk semua komunikasi akses dan peristiwa kritis. Pesan keypad, hasil, perintah, ACK, dan jadwal tidak dipertahankan (`retain=false`).
 
 | Suffix | Publisher | Contoh atribut |
 | --- | --- | --- |
@@ -21,7 +21,11 @@ Semua pesan JSON menggunakan format UTC ISO 8601. QoS 1 untuk semua komunikasi a
 | `ack` | Perangkat | `command_id`, `accepted`, `executed`, `rejected` atau `failed` |
 | `event` | Perangkat | `event_id`, `sensor_change`, `event_type`, `observed_at` |
 | `presence` | Perangkat atau Last Will | `state`, `heartbeat_at`, `client_id` |
-| `schedule` | Laravel | `revision`, `valid_from`, `valid_to`, `slots`, `access_mode`, `grace_seconds` |
+| `schedule` | Laravel | `pairing_revision`, `end_ms`, `previous_ms`, `issued_ms` |
+
+`end_ms` adalah waktu akhir reservasi aktif; `previous_ms` adalah waktu akhir reservasi yang berakhir dalam 10 detik terakhir. Keduanya bernilai `0` jika tidak ada reservasi yang sesuai. Reservasi dibatalkan tidak disertakan. Jadwal dikirim setelah perubahan reservasi tersimpan dan disegarkan setiap 15 detik untuk perangkat terhubung. Jalankan scheduler Laravel secara terus-menerus agar penyegaran berjalan.
+
+Firmware bertanggung jawab membunyikan buzzer selama 10 detik saat reservasi berakhir, serta bergantian 1 detik hidup dan 1 detik mati setelah pintu terus terbuka selama 10 menit sampai tertutup. Paket firmware dan `laravel/alarm.patch` tidak disertakan dalam repositori ini; kesesuaian firmware harus diverifikasi sebelum penerapan.
 
 Contoh permintaan Enter:
 
@@ -40,7 +44,7 @@ Jangan pernah memasukkan payload mentah keypad atau rahasia TOTP ke log, trace, 
 ## Yang diproses subscriber Laravel
 
 - `presence`: `state` bernilai `online` atau `offline`, dan `heartbeat_at` (UTC). Heartbeat lama pada pesan retained tidak dianggap baru.
-- `event`: `sensor_change` bernilai `open` atau `closed`, dan `observed_at` (UTC). Peristiwa yang lebih lama dari pembacaan tersimpan diabaikan.
+- `event`: `event_type` bernilai `sensor_change`, `event_id` unik, `sensor_change` bernilai `open` atau `closed`, dan `observed_at` (UTC). ID duplikat serta pembacaan dengan waktu yang lebih lama atau sama diabaikan.
 - Perangkat dianggap terhubung jika heartbeat terakhir tidak lebih dari 90 detik, sehingga kirim heartbeat lebih sering dari itu.
 
 ## Aturan akses
@@ -50,6 +54,10 @@ Jangan pernah memasukkan payload mentah keypad atau rahasia TOTP ke log, trace, 
 - Di luar jadwal aktif: hanya grant sementara yang sah dan dikeluarkan melalui web.
 - Laravel adalah otoritas keputusan. Perangkat hanya mengeksekusi perintah yang valid dan belum kedaluwarsa.
 - Perintah memiliki TTL maksimum 5 detik dan harus ditolak jika pasangan, versi, waktu atau target tidak sesuai.
+- Admin dapat mengendalikan semua ruangan; Pengelola hanya ruangan yang ditugaskan. Perintah manual memerlukan alasan, konfirmasi, perangkat terhubung, dan jeda 5 detik antarperintah. Publikasi bukan bukti eksekusi; hanya ACK `executed` mengonfirmasi eksekusi, bukan posisi fisik bolt.
+- Perintah `lock` dinonaktifkan secara default karena firmware tidak tersedia di repositori. Setelah firmware setiap perangkat diuji, daftarkan ID yang didukung saja dalam `DOOR_LOCK_SUPPORTED_DEVICE_IDS=ESP-A,ESP-B`, lalu perbarui cache konfigurasi jika digunakan. Backend menolak `lock` kecuali sensor Hall terbaru menunjukkan pintu tertutup.
+- Firmware yang mendukung `lock` harus berlangganan topic `command` QoS 1, memvalidasi identitas, revisi pasangan dan masa berlaku, menolak ID perintah duplikat, memeriksa sensor pintu secara lokal sebelum mengunci, dan mengirim ACK `executed` hanya setelah eksekusi atau `rejected`/`failed` bila gagal. Pelepasan darurat mekanis harus tetap berfungsi tanpa jaringan atau daya.
+- Tanpa sensor bolt, status fisik kunci selalu tidak diketahui; ACK dan status daun pintu tidak membuktikan posisi bolt.
 
 ## MQTTX dua perangkat
 
@@ -69,10 +77,13 @@ Gunakan identitas dummy terpisah untuk dua perangkat.
 - Aktifkan verifikasi sertifikat dan hostname.
 - Gunakan kredensial terpisah untuk backend, perangkat dan Management API.
 - Terapkan deny-by-default dan ACL exact topic.
+- Subscriber memakai `EMQX_BACKEND_CLIENT_ID`; koneksi penerbit mandiri menggunakan ID tersebut sebagai awalan dengan sufiks acak agar tidak memutus subscriber. Jika ACL atau autentikasi dibatasi berdasarkan client ID, izinkan awalan penerbit tersebut untuk kredensial backend yang sama.
 
 ## Keadaan pintu
 
-- Hall sensor hanya dapat melaporkan posisi daun pintu.
+- Hall sensor hanya dapat melaporkan posisi daun pintu. Status konektivitas perangkat dan kondisi fisik pintu ditampilkan terpisah.
+- Dasbor, detail ruangan, pemantauan Pengelola, dan pengelolaan perangkat memperbarui status tanpa reload setiap 5 detik. Pembacaan sensor lebih dari 300 detik ditampilkan sebagai tidak diketahui.
+- Insiden pintu terbuka diperiksa setiap 5 detik setelah masa tenggang ruangan berakhir, hanya dari pembacaan Hall yang masih segar. Pembacaan `closed` yang baru menyelesaikan insiden secara otomatis.
 - Sensor kunci terpisah diperlukan untuk mengonfirmasi posisi bolt.
 - Tombol keluar di dalam ruangan harus memiliki pelepasan mekanis mandiri dari MQTT dan harus tetap berfungsi saat jaringan atau Laravel mati.
 - Tombol, buzzer dan solenoid akan dirancang pada tahap firmware terpisah.

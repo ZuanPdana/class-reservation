@@ -61,8 +61,11 @@ class AccessCommand extends Model
         if ($this->ack_status === 'executed') {
             return 'Dieksekusi Perangkat';
         }
+        if ($this->ack_status === 'timeout' || (in_array($this->status, self::PENDING_STATUSES, true) && $this->expires_at->lte(now('UTC')))) {
+            return 'Tidak Pasti / Waktu Habis';
+        }
         if ($this->ack_status === 'accepted') {
-            return 'Diterima Perangkat';
+            return 'Diterima Perangkat, Menunggu Eksekusi';
         }
         if ($this->ack_status === 'rejected') {
             return 'Ditolak Perangkat';
@@ -70,11 +73,11 @@ class AccessCommand extends Model
         if ($this->ack_status === 'failed') {
             return 'Gagal di Perangkat';
         }
-        if ($this->ack_status === 'timeout' || ($this->status === 'published' && $this->expires_at->lte(now('UTC')))) {
-            return 'Tidak Pasti / Waktu Habis';
-        }
         if ($this->status === 'invalidated') {
             return 'Dibatalkan';
+        }
+        if ($this->status === 'failed') {
+            return 'Gagal Kirim / Hasil Tidak Pasti';
         }
 
         return 'Menunggu Konfirmasi';
