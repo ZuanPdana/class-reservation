@@ -61,7 +61,7 @@
         <label for="access_mode" class="label">Mode akses keypad</label>
         <select id="access_mode" name="access_mode" required class="input">
             <option value="enter" @selected(old('access_mode', $room?->access_mode ?? 'enter') === 'enter')>Enter (tekan Enter selama slot aktif)</option>
-            <option value="code" @selected(old('access_mode', $room?->access_mode) === 'code')>Kode TOTP (kode 6 digit + Enter)</option>
+            <option value="code" @selected(old('access_mode', $room?->access_mode) === 'code')>Kode TOTP (kode sekali, lalu * sampai reservasi berakhir)</option>
         </select>
         @error('access_mode')<p class="field-error">{{ $message }}</p>@enderror
     </div>

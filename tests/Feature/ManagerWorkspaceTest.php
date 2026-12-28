@@ -55,6 +55,62 @@ function makeManagerFixture(): array
     return compact('managerA', 'managerB', 'tenant', 'catA', 'catB', 'roomA', 'roomB');
 }
 
+it('deletes an unused managed room and records the manager', function () {
+    $f = makeManagerFixture();
+    $room = $f['roomA'];
+    $this->withoutVite()->actingAs($f['managerA'])->get(route('manager.rooms.index'))
+        ->assertOk()->assertSee('Hapus ruangan Kelas Alpha');
+
+    $this->delete(route('manager.rooms.destroy', $room))
+        ->assertRedirect(route('manager.rooms.index'))->assertSessionHas('sukses');
+
+    $this->assertModelMissing($room);
+    $this->assertDatabaseMissing('operating_hours', ['room_id' => $room->id]);
+    $this->assertDatabaseHas('activity_logs', [
+        'actor_id' => $f['managerA']->id, 'action' => 'room.deleted', 'target_id' => $room->id,
+    ]);
+});
+
+it('protects rooms from deletion outside manager scope', function () {
+    $f = makeManagerFixture();
+    $url = route('manager.rooms.destroy', $f['roomB']);
+
+    $this->actingAs($f['managerA'])->delete($url)->assertNotFound();
+    $this->actingAs($f['tenant'])->delete($url)->assertForbidden();
+    $this->assertModelExists($f['roomB']);
+});
+
+it('deletes an archived room while keeping cancelled reservation details', function () {
+    $f = makeManagerFixture();
+    $room = $f['roomA'];
+    $reservation = Reservation::factory()->cancelled()->create(['room_id' => $room->id, 'owner_id' => $f['tenant']->id]);
+
+    $this->withoutVite()->actingAs($f['managerA']);
+    $this->delete(route('manager.rooms.destroy', $room))->assertSessionHas('peringatan');
+    $this->post(route('manager.rooms.archive', $room))->assertSessionHas('sukses');
+    $this->get(route('manager.rooms.edit', $room))->assertOk()->assertSee('Hapus Ruangan');
+    $this->delete(route('manager.rooms.destroy', $room))->assertSessionHas('sukses');
+
+    $this->assertSoftDeleted($room);
+    $this->get(route('manager.rooms.index'))->assertOk()->assertDontSee('Kelas Alpha');
+    $this->get(route('manager.rooms.edit', $room))->assertNotFound();
+    expect($reservation->fresh()->room->name)->toBe('Kelas Alpha');
+});
+
+it('keeps rooms with reservation history', function () {
+    $f = makeManagerFixture();
+    $f['roomA']->update(['status' => 'inactive']);
+    $reservation = Reservation::factory()->create(['room_id' => $f['roomA']->id, 'owner_id' => $f['tenant']->id]);
+
+    $this->actingAs($f['managerA'])->delete(route('manager.rooms.destroy', $f['roomA']))
+        ->assertSessionHas('peringatan');
+
+    $this->assertModelExists($f['roomA']);
+    $this->assertNotSoftDeleted($f['roomA']);
+    $this->assertModelExists($reservation);
+    $this->assertDatabaseMissing('activity_logs', ['action' => 'room.deleted']);
+});
+
 it('renders Pengelola dashboard with scoped metrics and Indonesian labels', function () {
     $f = makeManagerFixture();
     $roomA = $f['roomA'];

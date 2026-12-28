@@ -154,6 +154,43 @@ class RoomController extends Controller
         return back()->with('sukses', 'Pengaturan ruangan disimpan.');
     }
 
+    public function destroy(Request $request, Room $room, ActivityLogger $logger): RedirectResponse
+    {
+        return DB::transaction(function () use ($request, $room, $logger): RedirectResponse {
+            $room = Room::query()->lockForUpdate()->findOrFail($room->id);
+            $this->ensureManages($request, $room);
+
+            if ($room->activePairing()->exists()) {
+                return back()->with('peringatan', 'Lepaskan perangkat dari ruangan sebelum menghapusnya.');
+            }
+
+            if ($room->reservations()->where('status', 'confirmed')->where('ends_at', '>', now('UTC'))->exists()) {
+                return back()->with('peringatan', 'Selesaikan atau batalkan reservasi yang berlangsung atau mendatang sebelum menghapus ruangan.');
+            }
+
+            $hasHistory = false;
+            foreach (['reservations', 'room_pairings', 'access_grants', 'access_commands', 'access_logs', 'room_incidents', 'reports'] as $table) {
+                if (DB::table($table)->where('room_id', $room->id)->exists()) {
+                    $hasHistory = true;
+                    break;
+                }
+            }
+
+            if ($hasHistory && $room->status !== 'inactive') {
+                return back()->with('peringatan', 'Ruangan memiliki riwayat. Arsipkan ruangan di halaman Ubah sebelum menghapusnya.');
+            }
+
+            if ($hasHistory) {
+                $room->delete();
+            } else {
+                $room->forceDelete();
+            }
+            $logger->record($request->user(), 'room.deleted', $room->name.' ('.$room->code.')', $room);
+
+            return redirect()->route('manager.rooms.index')->with('sukses', 'Ruangan berhasil dihapus.');
+        });
+    }
+
     public function archive(Request $request, Room $room, ActivityLogger $logger): RedirectResponse
     {
         $this->ensureManages($request, $room);

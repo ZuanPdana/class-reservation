@@ -9,11 +9,14 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
+use Illuminate\Database\Eloquent\SoftDeletes;
 
 class Room extends Model
 {
     /** @use HasFactory<RoomFactory> */
     use HasFactory;
+
+    use SoftDeletes;
 
     protected $fillable = [
         'code', 'name', 'category_id', 'building', 'floor', 'room_number',

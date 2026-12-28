@@ -59,5 +59,11 @@
             <button type="submit" class="btn btn-danger w-fit">Arsipkan Ruang</button>
         </form>
     </section>
+@else
+    <form method="POST" action="{{ route('manager.rooms.destroy', $room) }}" class="mt-6" data-confirm="Hapus ruangan {{ $room->name }} ({{ $room->code }}) dari daftar? Riwayat tetap tersimpan. Tindakan ini tidak dapat dibatalkan.">
+        @csrf
+        @method('DELETE')
+        <button type="submit" class="btn btn-danger">Hapus Ruangan</button>
+    </form>
 @endif
 @endsection

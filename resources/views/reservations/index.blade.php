@@ -63,6 +63,14 @@
                             <td><x-state-badge :state="$reservation->stateLabel()" /></td>
                             <td class="text-right">
                                 <a href="{{ route('reservations.show', $reservation) }}" class="btn btn-secondary btn-sm">Lihat</a>
+                                @if ($reservation->status === 'confirmed' && $reservation->ends_at->isFuture())
+                                    @php $upcoming = $reservation->starts_at->isFuture(); @endphp
+                                    <form class="inline-block" method="POST" action="{{ route($upcoming ? 'reservations.cancel' : 'reservations.finish', $reservation) }}"
+                                          data-confirm="{{ $upcoming ? 'Batalkan reservasi' : 'Akhiri reservasi' }} {{ $reservation->reference }} di {{ $reservation->room->name }}? Akses pintu akan dinonaktifkan dan slot dilepas.">
+                                        @csrf
+                                        <button type="submit" class="btn btn-danger btn-sm">{{ $upcoming ? 'Batalkan' : 'Akhiri' }}</button>
+                                    </form>
+                                @endif
                             </td>
                         </tr>
                     @endforeach

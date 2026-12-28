@@ -47,6 +47,36 @@ function makeTenantFixture(): array
     return compact('admin', 'manager', 'tenantA', 'tenantB', 'allowedCat', 'otherCat', 'room', 'vipRoom');
 }
 
+it('lets only the owner cancel before start or finish during the booking', function (string $action, string $status, string $grantStatus) {
+    $f = makeTenantFixture();
+    $start = CarbonImmutable::create(2026, 12, 25, 10, 0, 0, 'Asia/Jakarta');
+    $this->travelTo($start->subHour());
+    $reservation = app(RoomReservationService::class)->createReservation($f['tenantA'], null, $f['room'], $start, $start->addHour());
+    $url = route('reservations.'.$action, $reservation);
+
+    if ($action === 'finish') {
+        $this->travelTo($start->addMinutes(15));
+    }
+
+    $this->actingAs($f['tenantB'])->post($url)->assertForbidden();
+    $this->withoutVite()->actingAs($f['tenantA']);
+    $this->get(route('reservations.index'))->assertOk()->assertSee($url);
+    $this->get(route('reservations.show', $reservation))->assertOk()->assertSee($url);
+    $this->post(route($action === 'finish' ? 'reservations.cancel' : 'reservations.finish', $reservation))->assertSessionHas('peringatan');
+    $this->post($url)->assertSessionHas('sukses');
+
+    expect($reservation->refresh()->status)->toBe($status);
+    $this->assertDatabaseHas('access_grants', ['reservation_id' => $reservation->id, 'status' => $grantStatus]);
+    if ($action === 'finish') {
+        expect($reservation->ends_at->equalTo($start->addMinutes(15)))->toBeTrue();
+    }
+    $this->post($url)->assertSessionHas('peringatan');
+    $this->get(route('reservations.show', $reservation))->assertDontSee($url);
+})->with([
+    'upcoming' => ['cancel', 'cancelled', 'cancelled'],
+    'ongoing' => ['finish', 'completed', 'expired'],
+]);
+
 it('shows empty category guidance when Penyewa has no assigned category', function () {
     $tenant = User::factory()->create(['role' => 'Penyewa', 'is_active' => true]);
 

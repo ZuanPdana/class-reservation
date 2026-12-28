@@ -18,7 +18,7 @@ class AccessController extends Controller
     public function index(Request $request, AccessService $accessService): View
     {
         $user = $request->user();
-        $now = now('UTC');
+        $now = CarbonImmutable::now('UTC');
         $categoryIds = $user->activeCategoryIds();
 
         $grants = AccessGrant::query()
@@ -26,9 +26,12 @@ class AccessController extends Controller
             ->where(function ($q) use ($now): void {
                 $q->where(function ($inner) use ($now): void {
                     $inner->where('status', 'active')->where('ends_at', '>', $now);
-                })->orWhere('updated_at', '>=', $now->subHours(6));
+                })->orWhere(function ($recent) use ($now): void {
+                    $recent->where('type', 'reservation')->where('updated_at', '>=', $now->subHours(6));
+                });
             })
             ->with(['room.category:id,name', 'room.activePairing.device', 'reservation'])
+            ->orderByRaw('case when type = ? then 0 else 1 end', ['temporary'])
             ->orderBy('starts_at')
             ->get()
             ->map(fn (AccessGrant $grant): array => [
@@ -44,7 +47,7 @@ class AccessController extends Controller
             ->with(['category:id,name', 'operatingHours', 'scheduleExceptions', 'activePairing.device'])
             ->orderBy('name')
             ->get()
-            ->filter(fn (Room $room): bool => $accessService->currentOpeningEndUtc($room, CarbonImmutable::instance($now)) !== null)
+            ->filter(fn (Room $room): bool => $accessService->currentOpeningEndUtc($room, $now) !== null)
             ->values();
 
         return view('tenant.access.index', [

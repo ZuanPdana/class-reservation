@@ -24,7 +24,11 @@ use OTPHP\TOTP;
  */
 class AccessService
 {
+    public function __construct(private ActivityLogger $logger) {}
+
     public const TOTP_DIGITS = 6;
+
+    public const FINISH_CODE = '000000';
 
     public const TOTP_PERIOD_SECONDS = 30;
 
@@ -112,20 +116,18 @@ class AccessService
         $period = intdiv($now->getTimestamp(), self::TOTP_PERIOD_SECONDS);
         $secondsRemaining = self::TOTP_PERIOD_SECONDS - ($now->getTimestamp() % self::TOTP_PERIOD_SECONDS);
         $grantEndsIn = max(0, (int) $now->diffInSeconds($grant->ends_at, false));
-        $isConsumed = ConsumedCodePeriod::query()
-            ->where('access_grant_id', $grant->id)
-            ->where('period', $period)
-            ->exists();
-
         $mode = $grant->type === 'temporary' ? 'code' : ($reservation?->access_mode ?? $room->access_mode);
-        $totp = $this->makeTotp($grant->totp_secret_encrypted);
-        $code = $isConsumed ? null : str_pad($totp->at($now->getTimestamp()), self::TOTP_DIGITS, '0', STR_PAD_LEFT);
+        $verified = $mode === 'code' && $device && $reservation && $this->hasVerifiedCode($grant, $device, $now);
+        $isConsumed = $verified || $grant->consumedPeriods()->where('period', $period)->exists();
 
-        if ($isConsumed) {
+        $code = $isConsumed ? null : str_pad($this->makeTotp($grant->totp_secret_encrypted)->at($now->getTimestamp()), self::TOTP_DIGITS, '0', STR_PAD_LEFT);
+        if ($isConsumed || $code === self::FINISH_CODE) {
             return [
-                'state' => 'code_used',
-                'label' => 'Kode Terpakai',
-                'message' => 'Kode periode ini sudah digunakan. Tunggu periode berikutnya dalam '.$secondsRemaining.' detik.',
+                'state' => $verified ? 'active_enter' : 'code_used',
+                'label' => $verified ? 'Kode Terverifikasi' : ($isConsumed ? 'Kode Terpakai' : 'Menunggu Kode Baru'),
+                'message' => $verified
+                    ? 'Tekan * tanpa kode untuk membuka pintu lagi sampai reservasi berakhir. Siapa pun di keypad dapat menggunakan tombol ini.'
+                    : 'Tunggu kode berikutnya dalam '.$secondsRemaining.' detik.',
                 'can_show_code' => false,
                 'code' => null,
                 'mode' => $mode,
@@ -137,7 +139,7 @@ class AccessService
                 'period' => $period,
                 'device_connected' => $device?->isConnected() ?? false,
                 'device_label' => $device ? $device->connectivityLabel() : 'Belum Ada Perangkat',
-                'show_code_option' => true,
+                'show_code_option' => ! $verified,
             ];
         }
 
@@ -146,7 +148,7 @@ class AccessService
             'label' => $mode === 'enter' ? 'Aktif (Mode Enter)' : 'Aktif (Mode Kode)',
             'message' => $mode === 'enter'
                 ? 'Tekan Enter pada keypad untuk membuka kunci.'
-                : 'Masukkan kode pada keypad, lalu tekan Enter.',
+                : ($reservation ? 'Masukkan kode sekali, lalu tekan Enter. Setelah itu, cukup tekan * sampai reservasi berakhir.' : 'Masukkan kode pada keypad, lalu tekan Enter.'),
             'can_show_code' => true,
             'code' => $code,
             'mode' => $mode,
@@ -277,6 +279,9 @@ class AccessService
         $now = ($moment ? CarbonImmutable::instance($moment) : CarbonImmutable::now('UTC'))->utc();
         $requestId = (string) ($payload['request_id'] ?? '');
         $type = (string) ($payload['type'] ?? '');
+        if ($type === '*' || $type === 'star') {
+            $type = 'enter';
+        }
 
         if ($requestId === '' || ! in_array($type, ['enter', 'code'], true)) {
             return ['request_id' => $requestId, 'decision' => 'deny', 'reason' => 'Permintaan tidak valid.'];
@@ -293,7 +298,7 @@ class AccessService
         $existingLog = AccessLog::query()
             ->where('device_id', $device->id)
             ->where('request_id', $requestId)
-            ->whereIn('event_type', ['enter_request', 'code_request'])
+            ->whereIn('event_type', ['enter_request', 'code_request', 'finish_request'])
             ->first();
 
         if ($existingLog) {
@@ -319,11 +324,11 @@ class AccessService
             return ['request_id' => $requestId, 'decision' => 'deny', 'reason' => 'Terlalu banyak percobaan gagal. Coba lagi nanti.'];
         }
 
-        if ($type === 'enter') {
-            return $this->evaluateEnter($room, $device, $requestId, $now);
-        }
-
         $digits = isset($payload['digits']) && is_string($payload['digits']) ? trim($payload['digits']) : '';
+
+        if ($type === 'enter' || $digits === self::FINISH_CODE) {
+            return DB::transaction(fn (): array => $this->evaluateReservationAction($room, $device, $requestId, $now, $type === 'code'));
+        }
 
         return $this->evaluateCode($room, $device, $requestId, $digits, $rateKey, $now);
     }
@@ -331,42 +336,73 @@ class AccessService
     /**
      * @return array{request_id: string, decision: string, reason: string}
      */
-    private function evaluateEnter(Room $room, Device $device, string $requestId, CarbonImmutable $now): array
+    private function evaluateReservationAction(Room $room, Device $device, string $requestId, CarbonImmutable $now, bool $finish): array
     {
+        $event = $finish ? 'finish_request' : 'enter_request';
         $reservation = Reservation::query()
             ->where('room_id', $room->id)
             ->with('owner')
             ->ongoing($now)
+            ->lockForUpdate()
             ->first();
 
         if (! $reservation) {
-            $this->logAccess($room, null, $device, null, 'enter_request', 'denied', 'Tidak ada jadwal aktif.', $requestId, $now);
+            $this->logAccess($room, null, $device, null, $event, 'denied', 'Tidak ada jadwal aktif.', $requestId, $now);
 
             return ['request_id' => $requestId, 'decision' => 'deny', 'reason' => 'Tidak ada reservasi aktif saat ini.'];
         }
 
-        if ($reservation->access_mode !== 'enter') {
-            $this->logAccess($room, $reservation, $device, null, 'enter_request', 'denied', 'Jadwal aktif memerlukan kode akses.', $requestId, $now);
-
-            return ['request_id' => $requestId, 'decision' => 'deny', 'reason' => 'Gunakan kode akses pada keypad.'];
-        }
-
         $grant = AccessGrant::query()
             ->where('reservation_id', $reservation->id)
+            ->where('room_id', $room->id)
+            ->where('user_id', $reservation->owner_id)
+            ->where('type', 'reservation')
             ->where('status', 'active')
+            ->where('starts_at', '<=', $now)
+            ->where('ends_at', '>', $now)
             ->first();
 
         $owner = $reservation->owner;
         if (! $grant || ! $owner || ! $owner->is_active || ! $owner->hasActiveCategoryAccess($room->category_id)) {
-            $this->logAccess($room, $reservation, $device, null, 'enter_request', 'denied', 'Hak akses tidak lagi valid.', $requestId, $now);
+            $this->logAccess($room, $reservation, $device, null, $event, 'denied', 'Hak akses tidak lagi valid.', $requestId, $now);
 
             return ['request_id' => $requestId, 'decision' => 'deny', 'reason' => 'Hak akses tidak valid.'];
+        }
+
+        if ($reservation->access_mode !== 'enter' && ! ($reservation->access_mode === 'code' && $this->hasVerifiedCode($grant, $device, $now))) {
+            $this->logAccess($room, $reservation, $device, null, $event, 'denied', 'Jadwal aktif memerlukan kode akses.', $requestId, $now);
+
+            return ['request_id' => $requestId, 'decision' => 'deny', 'reason' => 'Gunakan kode akses pada keypad.'];
+        }
+
+        if ($finish) {
+            $this->finishReservation($reservation, $now, null);
+            $this->logAccess($room, $reservation, $device, null, $event, 'allowed', 'Reservasi diakhiri melalui keypad.', $requestId, $now);
+
+            return ['request_id' => $requestId, 'decision' => 'finished', 'reason' => 'Reservasi selesai. Akses pintu berakhir.'];
         }
 
         // An Enter event alone does not establish the identity of the person at the keypad.
         $this->logAccess($room, $reservation, $device, null, 'enter_request', 'allowed', 'Akses Enter diterima pada slot aktif.', $requestId, $now);
 
         return ['request_id' => $requestId, 'decision' => 'allow', 'reason' => 'Akses diterima.'];
+    }
+
+    /** Called inside a transaction with the ongoing reservation locked. */
+    public function finishReservation(Reservation $reservation, CarbonInterface $now, ?User $owner): void
+    {
+        $reservation->update(['status' => 'completed', 'ends_at' => $now]);
+        $reason = $owner ? 'Reservasi diakhiri oleh penyewa.' : 'Reservasi diakhiri melalui keypad.';
+        $this->invalidateReservationAccess($reservation, $reason, 'expired', $owner);
+        $this->logger->record($owner, $owner ? 'reservation.finished_by_owner' : 'reservation.finished_by_keypad', $reservation->reference.' · '.$reservation->room->name, $reservation);
+    }
+
+    private function hasVerifiedCode(AccessGrant $grant, Device $device, CarbonImmutable $now): bool
+    {
+        return $grant->type === 'reservation' && $grant->consumedPeriods()
+            ->where('device_id', $device->device_id)
+            ->whereBetween('consumed_at', [$grant->starts_at, $now])
+            ->exists();
     }
 
     /**

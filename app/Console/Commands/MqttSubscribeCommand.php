@@ -80,7 +80,7 @@ class MqttSubscribeCommand extends Command
             }
 
             if (! isset($payload['request_id'], $payload['type'])
-                || ! in_array($payload['type'], ['enter', 'code'], true)) {
+                || ! in_array($payload['type'], ['enter', 'code', '*', 'star'], true)) {
                 Log::warning('Permintaan akses MQTT ditolak karena kontrak tidak valid.', [
                     'device_id' => $device->device_id,
                 ]);

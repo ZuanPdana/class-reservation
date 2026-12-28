@@ -76,6 +76,7 @@ Route::middleware('auth')->group(function (): void {
     Route::post('/ruangan/{room}/reservasi', [ReservationController::class, 'store'])->name('reservations.store');
     Route::get('/reservasi/{reservation}', [ReservationController::class, 'show'])->name('reservations.show');
     Route::post('/reservasi/{reservation}/batal', [ReservationController::class, 'cancel'])->name('reservations.cancel');
+    Route::post('/reservasi/{reservation}/akhiri', [ReservationController::class, 'finish'])->name('reservations.finish');
 
     Route::middleware('role:Penyewa')->group(function (): void {
         Route::get('/dasbor-penyewa/data', TenantDashboardDataController::class)->name('tenant.dashboard.data');
@@ -83,8 +84,8 @@ Route::middleware('auth')->group(function (): void {
 
         Route::controller(TenantAccessController::class)->prefix('kode-akses')->name('tenant.access.')->group(function (): void {
             Route::get('/', 'index')->name('index');
-            Route::get('/{grant}/kode', 'code')->middleware('throttle:60,1')->name('code');
-            Route::post('/ruang/{room}/sementara', 'requestTemporary')->middleware('throttle:10,1')->name('temporary');
+            Route::get('/{grant}/kode', 'code')->middleware('throttle:60,1,access-code-')->name('code');
+            Route::post('/ruang/{room}/sementara', 'requestTemporary')->middleware('throttle:temporary-access')->name('temporary');
         });
 
         Route::controller(TenantReportController::class)->prefix('laporan-saya')->name('tenant.reports.')->group(function (): void {
@@ -109,6 +110,7 @@ Route::middleware('auth')->group(function (): void {
             Route::post('/', 'store')->name('store');
             Route::get('/{room}/ubah', 'edit')->name('edit');
             Route::put('/{room}', 'update')->name('update');
+            Route::delete('/{room}', 'destroy')->name('destroy');
             Route::post('/{room}/arsipkan', 'archive')->name('archive');
             Route::get('/{room}/jadwal', 'schedule')->name('schedule');
             Route::put('/{room}/jadwal/jam', 'updateHours')->name('hours.update');

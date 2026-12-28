@@ -100,7 +100,8 @@ it('enforces exact Enter to Code transition at 09.59 vs 10.00 WIB and single-use
     $oldCode = $service->evaluateKeypadRequest($f['device'], ['request_id' => 'req-3', 'type' => 'code', 'digits' => $totp1->at($at1000->getTimestamp())], $at1000);
     expect($oldCode['decision'])->toBe('deny');
 
-    // Valid slot 2 code succeeds once, then reports Kode Terpakai for the same 30s period.
+    expect($service->evaluateKeypadRequest($f['device'], ['request_id' => 'before', 'type' => '*'], $at1000)['decision'])->toBe('deny');
+
     $totp2 = TOTP::createFromSecret($secret2);
     $totp2->setDigits(6);
     $totp2->setPeriod(30);
@@ -112,9 +113,16 @@ it('enforces exact Enter to Code transition at 09.59 vs 10.00 WIB and single-use
     expect($replay['decision'])->toBe('deny');
 
     $ownerEval = $service->evaluateGrantForOwner($grant2, $f['tenantB'], $at1000);
-    expect($ownerEval['state'])->toBe('code_used');
-    expect($ownerEval['label'])->toBe('Kode Terpakai');
+    expect($ownerEval['state'])->toBe('active_enter');
+    expect($ownerEval['message'])->toContain('Tekan *');
     expect($ownerEval['code'])->toBeNull();
+
+    expect($service->evaluateKeypadRequest($f['device'], ['request_id' => 'again', 'type' => '*'], $at1000)['decision'])->toBe('allow');
+    expect($service->evaluateKeypadRequest($f['device'], ['request_id' => 'later', 'type' => 'enter'], $slot2End->subSecond())['decision'])->toBe('allow');
+    expect($service->evaluateKeypadRequest($f['device'], ['request_id' => 'expired', 'type' => '*'], $slot2End)['decision'])->toBe('deny');
+
+    $grant2->update(['status' => 'revoked']);
+    expect($service->evaluateKeypadRequest($f['device'], ['request_id' => 'revoked', 'type' => 'star'], $at1000->addMinute())['decision'])->toBe('deny');
 });
 
 it('serves access code only to owner with no-store header and never leaks to another user', function () {
@@ -153,6 +161,65 @@ it('serves access code only to owner with no-store header and never leaks to ano
         ->getJson(route('tenant.access.code', $grant))
         ->assertNotFound();
 });
+
+it('keeps temporary requests independent of automatic code refreshes and warns on repeated submissions', function () {
+    $f = makeAccessFixture();
+    $this->travelTo(CarbonImmutable::create(2026, 12, 25, 10, 0, 0, 'Asia/Jakarta'));
+    $f['device']->update(['last_heartbeat_at' => now('UTC')]);
+    $this->withoutVite()->actingAs($f['tenantA']);
+    $url = route('tenant.access.temporary', $f['room']);
+    $index = route('tenant.access.index');
+    $this->get($index)->assertOk()->assertSee($url);
+    $this->post($url)->assertRedirect($index)->assertSessionHas('sukses');
+    $grant = AccessGrant::query()->where('type', 'temporary')->sole();
+    $this->get($index)->assertOk()->assertSee('Aktif (Mode Kode)');
+
+    for ($i = 0; $i < 12; $i++) {
+        $this->getJson(route('tenant.access.code', $grant))->assertOk()->assertJsonPath('can_show_code', true);
+    }
+
+    for ($i = 1; $i < 10; $i++) {
+        $this->post($url)->assertRedirect($index)->assertSessionHas('sukses');
+    }
+
+    $this->post($url)->assertRedirect($index)->assertSessionHas('peringatan')->assertHeader('Retry-After');
+    $this->assertDatabaseCount('access_grants', 1);
+    $this->travel(61)->seconds();
+    $this->post($url)->assertSessionHas('sukses');
+});
+
+it('finishes only the active booking from the keypad without unlocking the door', function (string $mode) {
+    $f = makeAccessFixture();
+    $now = CarbonImmutable::create(2026, 12, 25, 10, 0, 0, 'Asia/Jakarta')->utc();
+    $this->travelTo($now);
+    $service = app(AccessService::class);
+    $reservation = Reservation::factory()->between($now->subMinutes(10), $now->addMinutes(50))->create([
+        'room_id' => $f['room']->id, 'owner_id' => $f['tenantA']->id, 'access_mode' => $mode,
+    ]);
+    $grant = AccessGrant::create([
+        'room_id' => $f['room']->id, 'reservation_id' => $reservation->id, 'user_id' => $f['tenantA']->id,
+        'type' => 'reservation', 'starts_at' => $reservation->starts_at, 'ends_at' => $reservation->ends_at,
+        'totp_secret_encrypted' => TOTP::generate()->getSecret(), 'status' => 'active',
+    ]);
+    $finish = ['type' => 'code', 'digits' => '000000'];
+    expect($service->evaluateKeypadRequest($f['device'], $finish + ['request_id' => 'early'], $now->subHour())['decision'])->toBe('deny');
+    if ($mode === 'code') {
+        expect($service->evaluateKeypadRequest($f['device'], $finish + ['request_id' => 'unverified'])['decision'])->toBe('deny');
+        $digits = $service->evaluateGrantForOwner($grant, $f['tenantA'])['code'];
+        expect($service->evaluateKeypadRequest($f['device'], ['request_id' => 'verify', 'type' => 'code', 'digits' => $digits])['decision'])->toBe('allow');
+    }
+
+    expect($service->evaluateKeypadRequest($f['device'], ['request_id' => 'short', 'type' => 'code', 'digits' => '0000'])['decision'])->toBe('deny');
+    $payload = $finish + ['request_id' => 'checkout'];
+    expect($service->evaluateKeypadRequest($f['device'], $payload)['decision'])->toBe('finished');
+    expect($reservation->refresh()->status)->toBe('completed');
+    expect($reservation->ends_at->equalTo($now))->toBeTrue();
+    expect($grant->refresh()->status)->toBe('expired');
+    expect($service->evaluateKeypadRequest($f['device'], $payload)['decision'])->toBe('duplicate');
+    expect($service->evaluateKeypadRequest($f['device'], ['request_id' => 'after', 'type' => '*'])['decision'])->toBe('deny');
+    $this->assertDatabaseHas('activity_logs', ['action' => 'reservation.finished_by_keypad', 'target_id' => $reservation->id]);
+    $this->assertDatabaseCount('access_commands', 0);
+})->with(['enter', 'code']);
 
 it('caps temporary grant expiry at the next booking start time', function () {
     $f = makeAccessFixture();

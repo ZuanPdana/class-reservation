@@ -100,7 +100,7 @@
             </dl>
             <p class="mt-4 text-xs text-ink-muted">
                 @if ($room->access_mode === 'code')
-                    Saat jadwal aktif, buka halaman Kode Akses untuk mendapatkan kode 6 digit pribadi Anda.
+                    Masukkan kode 6 digit dari halaman Kode Akses sekali, lalu tekan Enter. Setelah itu, siapa pun di keypad dapat membuka pintu dengan menekan * sampai reservasi berakhir.
                 @else
                     Saat jadwal aktif, tekan Enter pada keypad pintu untuk membuka kunci (atau gunakan opsi kode terverifikasi).
                 @endif

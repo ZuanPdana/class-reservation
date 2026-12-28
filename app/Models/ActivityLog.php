@@ -34,6 +34,7 @@ class ActivityLog extends Model
         'room.created' => 'Menambahkan ruangan',
         'room.updated' => 'Mengubah ruangan',
         'room.archived' => 'Mengarsipkan ruangan',
+        'room.deleted' => 'Menghapus ruangan',
         'room.schedule_updated' => 'Mengubah jadwal ruangan',
         'room.exception_saved' => 'Menyimpan pengecualian jadwal',
         'room.exception_deleted' => 'Menghapus pengecualian jadwal',
@@ -43,6 +44,8 @@ class ActivityLog extends Model
         'grant.updated' => 'Mengubah hak akses penyewa',
         'reservation.cancelled_by_manager' => 'Membatalkan reservasi (Pengelola)',
         'reservation.cancelled_by_owner' => 'Membatalkan reservasi sendiri',
+        'reservation.finished_by_owner' => 'Mengakhiri reservasi sendiri',
+        'reservation.finished_by_keypad' => 'Mengakhiri reservasi melalui keypad',
         'door.manual_unlock' => 'Buka kunci pintu manual',
         'access.temp_grant' => 'Meminta kode sementara',
     ];

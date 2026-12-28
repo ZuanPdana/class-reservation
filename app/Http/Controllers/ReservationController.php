@@ -149,6 +149,27 @@ class ReservationController extends Controller
         ]);
     }
 
+    public function finish(
+        Request $request,
+        Reservation $reservation,
+        AccessService $accessService,
+    ): RedirectResponse {
+        return DB::transaction(function () use ($request, $reservation, $accessService): RedirectResponse {
+            $reservation = Reservation::query()->lockForUpdate()->findOrFail($reservation->id);
+            $owner = $request->user();
+            abort_unless((int) $reservation->owner_id === (int) $owner->id, 403);
+
+            $now = now('UTC');
+            if ($reservation->status !== 'confirmed' || $reservation->starts_at->gt($now) || $reservation->ends_at->lte($now)) {
+                return back()->with('peringatan', 'Hanya reservasi yang sedang berlangsung yang dapat diakhiri.');
+            }
+
+            $accessService->finishReservation($reservation, $now, $owner);
+
+            return back()->with('sukses', 'Reservasi selesai. Akses pintu berakhir dan sisa waktu tersedia kembali.');
+        });
+    }
+
     public function cancel(
         Request $request,
         Reservation $reservation,
@@ -162,17 +183,16 @@ class ReservationController extends Controller
             'alasan.max' => 'Alasan pembatalan maksimal 500 karakter.',
         ]);
 
-        if ($reservation->status === 'cancelled') {
-            return back()->with('peringatan', 'Reservasi ini sudah dibatalkan.');
-        }
-
-        if ($reservation->starts_at->lte(now('UTC'))) {
-            return back()->with('peringatan', 'Reservasi yang sudah mulai tidak dapat dibatalkan.');
-        }
-
         $reason = trim((string) $request->input('alasan', '')) ?: 'Dibatalkan oleh Penyewa';
 
-        DB::transaction(function () use ($request, $reservation, $reason, $accessService): void {
+        return DB::transaction(function () use ($request, $reservation, $reason, $accessService, $logger): RedirectResponse {
+            $reservation = Reservation::query()->lockForUpdate()->findOrFail($reservation->id);
+            abort_unless((int) $reservation->owner_id === (int) $request->user()->id, 403);
+
+            if ($reservation->status !== 'confirmed' || $reservation->starts_at->lte(now('UTC'))) {
+                return back()->with('peringatan', 'Hanya reservasi terkonfirmasi yang belum mulai yang dapat dibatalkan.');
+            }
+
             $reservation->update([
                 'status' => 'cancelled',
                 'cancellation_reason' => $reason,
@@ -180,10 +200,9 @@ class ReservationController extends Controller
                 'cancelled_at' => now('UTC'),
             ]);
             $accessService->invalidateReservationAccess($reservation, $reason, 'cancelled', $request->user());
+            $logger->record($request->user(), 'reservation.cancelled_by_owner', $reservation->reference.' · '.$reservation->room->name, $reservation, description: $reason);
+
+            return back()->with('sukses', 'Reservasi berhasil dibatalkan. Slot telah dilepas.');
         });
-
-        $logger->record($request->user(), 'reservation.cancelled_by_owner', $reservation->reference.' · '.$reservation->room->name, $reservation, description: $reason);
-
-        return back()->with('sukses', 'Reservasi berhasil dibatalkan. Slot telah dilepas.');
     }
 }

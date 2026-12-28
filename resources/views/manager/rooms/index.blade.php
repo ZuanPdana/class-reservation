@@ -95,6 +95,11 @@
                                 <div class="flex justify-end gap-1.5">
                                     <a href="{{ route('manager.rooms.schedule', $room) }}" class="btn btn-secondary btn-sm">Jadwal</a>
                                     <a href="{{ route('manager.rooms.edit', $room) }}" class="btn btn-secondary btn-sm">Ubah</a>
+                                    <form method="POST" action="{{ route('manager.rooms.destroy', $room) }}" data-confirm="Hapus ruangan {{ $room->name }} ({{ $room->code }}) dari daftar? Riwayat tetap tersimpan. Tindakan ini tidak dapat dibatalkan.">
+                                        @csrf
+                                        @method('DELETE')
+                                        <button type="submit" class="btn btn-danger btn-sm" aria-label="Hapus ruangan {{ $room->name }}">Hapus</button>
+                                    </form>
                                 </div>
                             </td>
                         </tr>

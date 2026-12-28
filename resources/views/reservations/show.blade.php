@@ -82,7 +82,7 @@
     </section>
 </div>
 
-@if ($reservation->status !== 'cancelled' && $reservation->starts_at->gt(now('UTC')))
+@if ($reservation->status === 'confirmed' && $reservation->starts_at->isFuture())
     <section class="card mt-6 max-w-4xl border-red-200 p-5" aria-labelledby="cancel-title">
         <h2 id="cancel-title" class="section-title text-red-800">Batalkan Reservasi</h2>
         <p class="mt-1 text-sm text-ink-muted">Pembatalan hanya tersedia sebelum waktu mulai. Slot akan segera dilepas dan kode akses dibatalkan.</p>
@@ -93,6 +93,16 @@
                 <input id="alasan" name="alasan" type="text" maxlength="500" class="input" placeholder="Misal: Jadwal berubah">
             </div>
             <button type="submit" class="btn btn-danger">Batalkan Reservasi</button>
+        </form>
+    </section>
+@elseif ($reservation->status === 'confirmed' && $reservation->ends_at->isFuture())
+    <section class="card mt-6 max-w-4xl border-red-200 p-5" aria-labelledby="finish-title">
+        <h2 id="finish-title" class="section-title text-red-800">Akhiri Reservasi</h2>
+        <p class="mt-1 text-sm">Untuk mengakhiri reservasi dari keypad, masukkan <strong>{{ \App\Services\AccessService::FINISH_CODE }}</strong> lalu tekan Enter. @if ($reservation->access_mode === 'code')Kode akses pertama harus sudah terverifikasi.@endif</p>
+        <p class="mt-1 text-sm text-ink-muted">Pastikan semua orang sudah keluar. Akses pintu akan berakhir sekarang dan sisa waktu bisa dipesan kembali.</p>
+        <form method="POST" action="{{ route('reservations.finish', $reservation) }}" class="mt-3" data-confirm="Akhiri reservasi {{ $reservation->reference }} di {{ $reservation->room->name }} sekarang? Akses pintu akan langsung berakhir.">
+            @csrf
+            <button type="submit" class="btn btn-danger">Akhiri Reservasi</button>
         </form>
     </section>
 @endif
