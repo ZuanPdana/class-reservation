@@ -10,11 +10,14 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
+use Illuminate\Database\Eloquent\SoftDeletes;
 
 class Device extends Model
 {
     /** @use HasFactory<DeviceFactory> */
     use HasFactory;
+
+    use SoftDeletes;
 
     public const HEARTBEAT_TIMEOUT_SECONDS = 90;
 
@@ -132,18 +135,6 @@ class Device extends Model
         return $this->is_active
             && $this->last_sensor_at !== null
             && $this->last_sensor_at->gte(now()->subSeconds(self::SENSOR_FRESH_SECONDS));
-    }
-
-    public function supportsManualLock(): bool
-    {
-        return in_array($this->device_id, config('services.door_control.lock_supported_device_ids', []), true);
-    }
-
-    public function hasFreshClosedDoorReading(): bool
-    {
-        return $this->hasFreshSensorReading()
-            && $this->last_sensor_at->lte(now('UTC'))
-            && $this->door_state === 'closed';
     }
 
     public function doorStateLabel(): string

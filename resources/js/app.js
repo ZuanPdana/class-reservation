@@ -1,4 +1,5 @@
 import Alpine from 'alpinejs';
+import provisioning from './provisioning';
 
 const POLL_INTERVAL = 30_000;
 const POLL_MAX_INTERVAL = 300_000;
@@ -116,7 +117,11 @@ function positionTimelines(root = document) {
 
         const track = scroller.querySelector('[data-track]');
         if (track) {
-            scroller.scrollLeft = (Number(scroller.dataset.windowStart) / 1440) * track.offsetWidth;
+            const start = Number(scroller.dataset.windowStart);
+            const current = Number(track.dataset.currentMinute);
+            const visibleWidth = scroller.clientWidth - track.offsetLeft;
+            const pixelsPerMinute = track.offsetWidth / 1440;
+            scroller.scrollLeft = Math.max(start * pixelsPerMinute, current * pixelsPerMinute - visibleWidth / 3);
             scroller.dataset.positioned = 'true';
         }
     });
@@ -678,7 +683,6 @@ Alpine.data('manualDoorControl', (statusUrl, commandUrl) => ({
     sending: false,
     error: false,
     message: '',
-    action: 'unlock',
     reason: '',
     ownCommand: null,
     timer: null,
@@ -738,8 +742,7 @@ Alpine.data('manualDoorControl', (statusUrl, commandUrl) => ({
             this.schedule();
         }
     },
-    choose(action) {
-        this.action = action;
+    choose() {
         this.reason = '';
         this.$refs.confirm.showModal();
     },
@@ -752,7 +755,7 @@ Alpine.data('manualDoorControl', (statusUrl, commandUrl) => ({
             const response = await fetch(commandUrl, {
                 method: 'POST',
                 headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').content },
-                body: JSON.stringify({ action: this.action, alasan: this.reason }),
+                body: JSON.stringify({ action: 'unlock', alasan: this.reason }),
             });
             const data = await response.json();
             if (!response.ok) throw new Error(Object.values(data.errors ?? {}).flat()[0] ?? data.message ?? 'Perintah ditolak.');
@@ -770,6 +773,7 @@ Alpine.data('manualDoorControl', (statusUrl, commandUrl) => ({
     },
 }));
 
+Alpine.data('provisioning', provisioning);
 window.Alpine = Alpine;
 Alpine.start();
 applyView(storedView());

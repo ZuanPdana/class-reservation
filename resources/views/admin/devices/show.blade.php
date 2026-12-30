@@ -34,7 +34,7 @@
             <div class="mt-4 border-t border-line pt-4"><x-manual-door-control :room="$pairing->room" /></div>
         @else
             <p class="mt-3 text-xs text-ink-muted">Kontrol kunci tidak tersedia karena perangkat belum dipasangkan.</p>
-            <div class="mt-2 flex flex-wrap gap-2"><button type="button" class="btn btn-primary btn-sm" disabled><x-icon name="unlock" class="size-4" /> Buka Kunci</button><button type="button" class="btn btn-danger-solid btn-sm" disabled><x-icon name="lock" class="size-4" /> Kunci Pintu</button></div>
+            <div class="mt-2 flex flex-wrap gap-2"><button type="button" class="btn btn-primary btn-sm" disabled><x-icon name="unlock" class="size-4" /> Buka Kunci</button></div>
         @endif
         <dl class="mt-3 grid grid-cols-[10rem_1fr] gap-y-2 border-t border-line pt-3 text-sm">
             <dt class="text-ink-muted">Perintah terakhir</dt><dd>{{ $command ? $command->action.' · '.LocalTime::dateTime($command->issued_at) : 'Belum ada' }}</dd>
@@ -98,14 +98,27 @@
 
     <section class="card p-5" aria-labelledby="security-title">
         <h2 id="security-title" class="section-title">Kredensial dan aktivasi</h2>
-        <p class="mt-2 text-sm text-ink-muted">Kredensial perangkat terpisah dari kredensial backend. Setelah dirotasi, perbarui juga kredensial di konsol EMQX dan pada perangkat.</p>
+        @php $hasCredential = $device->getRawOriginal('mqtt_password_encrypted') !== null; @endphp
+        <p class="mt-2 text-sm text-ink-muted">Username MQTT <strong class="font-mono">{{ $device->mqtt_username }}</strong></p>
+        <p class="mt-2 text-sm text-ink-muted">{{ $hasCredential ? 'Unduh ulang CSV kapan saja tanpa mengganti kata sandi. Berkas ini memuat kata sandi perangkat. Simpan dengan aman.' : 'Buat kata sandi untuk akun perangkat ini, lalu unduh CSV untuk diimpor ke EMQX.' }}</p>
         <div class="mt-3 flex flex-wrap gap-2">
             @if ($device->is_active)
-                <form method="POST" action="{{ route('admin.devices.credential', $device) }}" data-reload-after="1500"
-                    data-confirm="Buat kredensial baru untuk {{ $device->name }}? Kredensial lama tidak berlaku lagi dan berkas baru diunduh satu kali.">
-                    @csrf
-                    <button type="submit" class="btn btn-secondary"><x-icon name="key" class="size-4" /> Rotasi Kredensial</button>
-                </form>
+                @if (! $hasCredential)
+                    <form method="POST" action="{{ route('admin.devices.credential.generate', $device) }}">
+                        @csrf
+                        <button type="submit" class="btn btn-primary"><x-icon name="key" class="size-4" /> Generate Kredensial</button>
+                    </form>
+                @else
+                    <form method="POST" action="{{ route('admin.devices.credential.csv', $device) }}" data-reload-after="1500">
+                        @csrf
+                        <button type="submit" class="btn btn-primary">Unduh CSV EMQX</button>
+                    </form>
+                    <form method="POST" action="{{ route('admin.devices.credential', $device) }}" data-reload-after="1500"
+                          data-confirm="Ganti kata sandi {{ $device->device_id }} di website? Setelah rotasi, perbarui kata sandi di EMQX dan terapkan ulang konfigurasi ESP32.">
+                        @csrf
+                        <button type="submit" class="btn btn-secondary"><x-icon name="key" class="size-4" /> Rotasi Kredensial</button>
+                    </form>
+                @endif
                 <form method="POST" action="{{ route('admin.devices.deactivate', $device) }}" data-confirm="Nonaktifkan {{ $device->name }}? Pasangan dilepas dan perintah tertunda dibatalkan.">
                     @csrf
                     <button type="submit" class="btn btn-danger">Nonaktifkan</button>
@@ -116,6 +129,7 @@
                     <button type="submit" class="btn btn-primary">Aktifkan Kembali</button>
                 </form>
             @endif
+            @include('admin.devices.delete')
         </div>
     </section>
 </div>
@@ -142,4 +156,7 @@
         </div>
     @endif
 </section>
+@if ($device->is_active)
+    @include('admin.devices.provisioning')
+@endif
 @endsection

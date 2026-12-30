@@ -10,6 +10,7 @@ use App\Models\Room;
 use App\Models\RoomIncident;
 use App\Notifications\ManagerAlert;
 use Carbon\CarbonImmutable;
+use Illuminate\Support\Facades\Cache;
 use Throwable;
 
 /**
@@ -47,6 +48,14 @@ class DeviceTelemetry
         }
 
         $device->update(['status' => 'online', 'last_heartbeat_at' => $heartbeat]);
+        if (is_string($payload['provisioning'] ?? null) && preg_match('/^[a-f0-9]{32}$/D', $payload['provisioning'])
+            && ($payload['client_id'] ?? null) === $device->mqtt_client_id) {
+            Cache::put('esp32:presence:'.$device->id, [
+                'provisioning' => $payload['provisioning'],
+                'room_id' => (int) ($payload['room_id'] ?? 0),
+                'revision' => (int) ($payload['pairing_revision'] ?? 0),
+            ], Device::HEARTBEAT_TIMEOUT_SECONDS);
+        }
     }
 
     /**

@@ -358,11 +358,11 @@ it('authorizes manual commands without a reservation and waits for execution ack
     $this->assertDatabaseHas('activity_logs', ['actor_id' => $admin->id, 'action' => 'door.manual_unlock', 'outcome' => 'Berhasil']);
     $this->actingAs($f['managerA'])->getJson(route('doors.control.status', $f['roomA']))
         ->assertOk()->assertJsonPath('command.ack_status', 'executed')->assertJsonMissingPath('mqtt_password_encrypted');
-    $this->get(route('manager.rooms.edit', $f['roomA']))->assertOk()->assertSee('Buka Kunci')->assertSee('Kunci Pintu');
-    $this->actingAs($admin)->get(route('admin.devices.show', $device))->assertOk()->assertSee('Buka Kunci')->assertSee('Kunci Pintu');
+    $this->get(route('manager.rooms.edit', $f['roomA']))->assertOk()->assertSee('Buka Kunci')->assertDontSee('Kunci Pintu');
+    $this->actingAs($admin)->get(route('admin.devices.show', $device))->assertOk()->assertSee('Buka Kunci')->assertDontSee('Kunci Pintu');
 });
 
-it('disables unsupported lock commands and requires a fresh closed Hall reading when enabled', function () {
+it('rejects manual locking by managers and admins regardless of sensor state', function () {
     $fake = new FakeMqttTransport;
     $this->app->instance(MqttTransport::class, $fake);
     $f = makeManagerFixture();
@@ -383,8 +383,10 @@ it('disables unsupported lock commands and requires a fresh closed Hall reading 
     $device->update(['last_sensor_at' => now('UTC')->addMinute()]);
     $this->postJson($url, $data)->assertUnprocessable();
     $device->update(['last_sensor_at' => now('UTC')]);
-    $this->postJson($url, $data)->assertStatus(202);
-    expect($fake->published)->toHaveCount(1)->and($fake->published[0]['payload']['action'])->toBe('lock');
+    $this->postJson($url, $data)->assertUnprocessable()->assertJsonValidationErrors('action');
+    $admin = User::factory()->create(['role' => 'Admin', 'is_active' => true]);
+    $this->actingAs($admin)->postJson($url, $data)->assertUnprocessable()->assertJsonValidationErrors('action');
+    expect($fake->published)->toBeEmpty();
 });
 
 it('times out commands without falsely claiming success and rejects offline or unpaired controls', function () {

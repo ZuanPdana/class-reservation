@@ -32,14 +32,7 @@ class ManualUnlockService
 
     public function unlock(User $actor, Room $room, string $reason): AccessCommand
     {
-        return $this->command($actor, $room, 'unlock', $reason);
-    }
-
-    public function command(User $actor, Room $room, string $action, string $reason): AccessCommand
-    {
-        if (! in_array($action, ['unlock', 'lock'], true)) {
-            throw ValidationException::withMessages(['buka_kunci' => 'Tindakan tidak valid.']);
-        }
+        $action = 'unlock';
 
         $lock = Cache::lock('manual-unlock-room-'.$room->id, 10);
         if (! $lock->get()) {
@@ -71,16 +64,6 @@ class ManualUnlockService
                 throw ValidationException::withMessages([
                     'buka_kunci' => 'Perangkat sedang terputus. Perintah buka kunci ditolak.',
                 ]);
-            }
-
-            if ($action === 'lock' && ! $device->supportsManualLock()) {
-                $this->audit($freshActor, $room, $device->id, 'rejected', 'Firmware belum dikonfirmasi mendukung perintah kunci.', $action);
-                throw ValidationException::withMessages(['buka_kunci' => 'Perintah kunci belum didukung firmware perangkat.']);
-            }
-
-            if ($action === 'lock' && ! $device->hasFreshClosedDoorReading()) {
-                $this->audit($freshActor, $room, $device->id, 'rejected', 'Pintu terbuka atau pembacaan sensor usang.', $action);
-                throw ValidationException::withMessages(['buka_kunci' => 'Pintu harus tertutup dengan data sensor terbaru sebelum dikunci.']);
             }
 
             $recent = AccessCommand::query()->where('room_id', $room->id)->where(function ($query) use ($now): void {

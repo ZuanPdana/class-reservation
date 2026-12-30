@@ -4,7 +4,10 @@ use App\Models\AccessGrant;
 use App\Models\Device;
 use App\Models\Report;
 use App\Models\Reservation;
+use App\Models\Room;
+use App\Models\RoomPairing;
 use App\Models\User;
+use App\Services\DeviceTelemetry;
 use Database\Seeders\DemoDashboardSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Route;
@@ -38,6 +41,42 @@ test('Pengelola and Penyewa are forbidden from every Admin route', function (str
         expect($response->status())->toBe(403, $route->getName());
     }
 })->with(['Pengelola', 'Penyewa']);
+
+test('provisioning requires paired device credentials and a matching fresh heartbeat', function () {
+    config(['emqx.host' => 'broker.example.org', 'emqx.port' => 8883, 'emqx.scheme' => 'tls', 'emqx.password' => 'backend-only']);
+    $this->actingAs(User::factory()->create(['role' => 'Admin', 'is_active' => true]));
+    $device = Device::factory()->online()->create(['mqtt_password_encrypted' => 'device-only']);
+    $url = route('admin.devices.provision', $device);
+    $this->postJson($url)->assertStatus(409);
+    $room = Room::factory()->create();
+    RoomPairing::create(['device_id' => $device->id, 'room_id' => $room->id, 'pairing_revision' => 3, 'paired_at' => now()]);
+    $this->get(route('admin.devices.show', $device))->assertOk()->assertSee('Apply Configuration')->assertDontSee('device-only');
+    $this->postJson($url)->assertOk()->assertJsonPath('username', $device->mqtt_username)
+        ->assertJsonPath('mqtt_password', 'device-only')->assertJsonPath('room_id', $room->id)
+        ->assertJsonPath('revision', 3)->assertDontSee('backend-only')->assertHeader('Cache-Control', 'no-store, private');
+    $headers = ['X-Provisioning-Id' => str_repeat('a', 32)];
+    $this->getJson($url, $headers)->assertJsonPath('online', false);
+    app(DeviceTelemetry::class)->presence($device->device_id, [
+        'state' => 'online', 'client_id' => $device->mqtt_client_id, 'provisioning' => $headers['X-Provisioning-Id'],
+        'room_id' => $room->id, 'pairing_revision' => 3, 'heartbeat_at' => now()->toIso8601String(),
+    ]);
+    $this->getJson($url, $headers)->assertJsonPath('online', true);
+    $this->getJson($url, ['X-Provisioning-Id' => str_repeat('b', 32)])->assertJsonPath('online', false);
+    $this->travel(91)->seconds();
+    $this->getJson($url, $headers)->assertJsonPath('online', false);
+    config(['emqx.scheme' => 'tcp']);
+    $this->postJson($url)->assertStatus(409);
+});
+
+test('firmware download restricts files and requires secure transport', function () {
+    $device = Device::factory()->create();
+    $this->actingAs(User::factory()->create(['role' => 'Admin', 'is_active' => true]));
+    $url = route('admin.devices.firmware', $device);
+    $this->getJson($url)->assertOk()->assertJsonCount(4)->assertJsonPath('3.address', 65536);
+    $this->get($url.'?file=firmware.bin')->assertOk()->assertHeader('Content-Type', 'application/octet-stream');
+    $this->get($url.'?file=../.env')->assertNotFound();
+    $this->withServerVariables(['REMOTE_ADDR' => '192.168.1.10'])->get($url)->assertForbidden();
+});
 
 test('a guest is sent to sign in', function () {
     $this->get(route('admin.devices.index'))->assertRedirect(route('login'));

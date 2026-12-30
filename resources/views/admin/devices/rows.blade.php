@@ -17,6 +17,11 @@
         </td>
         <td class="whitespace-nowrap tabular-nums">{{ $device->last_heartbeat_at ? LocalTime::dateTime($device->last_heartbeat_at) : 'Belum pernah' }}</td>
         <td><x-door-status :device="$device" :show-connectivity="false" /></td>
-        <td class="text-right"><a href="{{ route('admin.devices.show', $device) }}" class="btn btn-secondary btn-sm">Kelola<span class="sr-only"> {{ $device->name }}</span></a></td>
+        <td>
+            <div class="flex justify-end gap-2">
+                <a href="{{ route('admin.devices.show', $device) }}" class="btn btn-secondary btn-sm">Kelola<span class="sr-only"> {{ $device->name }}</span></a>
+                @include('admin.devices.delete')
+            </div>
+        </td>
     </tr>
 @endforeach

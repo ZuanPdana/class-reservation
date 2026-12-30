@@ -27,8 +27,6 @@ class ManualDoorController extends Controller
             'connectivity' => $device?->connectivityLabel() ?? 'Belum Dipasangkan',
             'door' => $device?->doorStateLabel() ?? 'Status Tidak Diketahui',
             'sensor_at' => $device?->last_sensor_at ? LocalTime::dateTime($device->last_sensor_at) : 'Belum ada data',
-            'lock_supported' => $device?->supportsManualLock() ?? false,
-            'can_lock' => $device?->hasFreshClosedDoorReading() ?? false,
             'busy' => (bool) $busy,
             'command' => $command ? [
                 'id' => $command->command_id,
@@ -43,11 +41,11 @@ class ManualDoorController extends Controller
     public function store(Request $request, Room $room, ManualUnlockService $service): JsonResponse
     {
         $validated = $request->validate([
-            'action' => ['required', Rule::in(['unlock', 'lock'])],
+            'action' => ['required', Rule::in(['unlock'])],
             'alasan' => ['required', 'string', 'max:500'],
         ]);
 
-        $command = $service->command($request->user(), $room, $validated['action'], $validated['alasan']);
+        $command = $service->unlock($request->user(), $room, $validated['alasan']);
 
         return response()->json([
             'command_id' => $command->command_id,

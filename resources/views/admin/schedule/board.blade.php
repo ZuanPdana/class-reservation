@@ -40,12 +40,12 @@
 
     <div class="hidden md:block group-data-[view=list]/schedule:hidden">
         <div class="@container overflow-x-auto" data-timeline data-keep-scroll="timeline" data-window-start="{{ $windowStart }}" tabindex="0" aria-label="Garis waktu {{ $dateLabel }}. Geser ke samping untuk melihat jam lain.">
-            <div class="relative w-[calc(var(--label)+(100cqw-var(--label))*var(--scale))] [--label:11rem] @max-[38rem]:[--label:8rem]" style="--scale: {{ $scale }}">
+            <div class="relative w-[calc(var(--label)+(100cqw-var(--label))*var(--scale))] min-w-[calc(var(--label)+24*7rem)] [--label:11rem] @max-[38rem]:[--label:8rem]" style="--scale: {{ $scale }}">
                 <div class="flex border-y border-line bg-slate-50">
                     <div class="sticky left-0 z-20 flex w-(--label) shrink-0 items-end border-r border-line bg-slate-50 px-3 pb-1 text-xs font-semibold text-ink-muted">Ruang</div>
-                    <div class="relative h-10 flex-1" data-track aria-hidden="true">
+                    <div class="relative h-10 flex-1" data-track data-current-minute="{{ $nowMinute }}" aria-hidden="true">
                         @for ($hour = 0; $hour < 24; $hour++)
-                            <span class="absolute bottom-0 border-l border-line pb-1 pl-1 text-xs tabular-nums text-ink-muted" style="left: {{ $position($hour * 60) }}">{{ sprintf('%02d', $hour) }}<span class="@max-[38rem]:hidden">.00</span></span>
+                            <span class="absolute bottom-0 border-l border-line pb-1 pl-2 text-xs tabular-nums text-ink-muted" style="left: {{ $position($hour * 60) }}">{{ sprintf('%02d.00', $hour) }}</span>
                         @endfor
                     </div>
                 </div>

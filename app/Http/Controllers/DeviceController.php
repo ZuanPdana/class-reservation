@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Device;
+use App\Models\EmqxConfig;
 use App\Models\Room;
 use App\Services\ActivityLogger;
 use App\Services\DeviceRegistry;
@@ -59,7 +60,7 @@ class DeviceController extends Controller
             'name.required' => 'Nama perangkat wajib diisi.',
             'device_id.required' => 'ID perangkat wajib diisi.',
             'device_id.regex' => 'ID perangkat hanya boleh berisi huruf, angka, garis bawah atau tanda hubung.',
-            'device_id.unique' => 'ID perangkat sudah terdaftar.',
+            'device_id.unique' => 'ID perangkat sudah terdaftar atau tersimpan dalam riwayat. Gunakan ID lain.',
         ]);
 
         $device = Device::create([
@@ -79,6 +80,8 @@ class DeviceController extends Controller
         $target = $request->integer('ruang') ? Room::query()->find($request->integer('ruang')) : null;
 
         return view('admin.devices.show', [
+            'broker' => EmqxConfig::query()->latest('id')->first(['host', 'port']),
+            'usbDevices' => Device::query()->where('is_active', true)->orderBy('device_id')->get(['id', 'device_id']),
             'device' => $device->load(['activePairing.room', 'pairings' => fn ($query) => $query->with('room')->latest('paired_at')->latest('id')]),
             'rooms' => Room::query()->where('status', '!=', 'inactive')->with('activePairing.device:id,name')->orderBy('name')->get(),
             'command' => $device->accessCommands()->latest('issued_at')->latest('id')->first(),
@@ -138,6 +141,13 @@ class DeviceController extends Controller
         return back()->with('sukses', 'Perangkat dinonaktifkan.');
     }
 
+    public function destroy(Request $request, Device $device, DeviceRegistry $registry, ActivityLogger $logger): RedirectResponse
+    {
+        $registry->delete($device, $request->user(), $logger);
+
+        return redirect()->route('admin.devices.index')->with('sukses', 'Perangkat dihapus dari website. Cabut akun '.$device->mqtt_username.' di EMQX secara terpisah.');
+    }
+
     public function activate(Request $request, Device $device, DeviceRegistry $registry, ActivityLogger $logger): RedirectResponse
     {
         if (! $device->is_active) {
@@ -148,7 +158,6 @@ class DeviceController extends Controller
         return back()->with('sukses', 'Perangkat diaktifkan kembali.');
     }
 
-    /** Delivers the new credential once as a downloaded file, never in a page or API response. */
     public function rotateCredential(Request $request, Device $device, DeviceRegistry $registry, ActivityLogger $logger): StreamedResponse|RedirectResponse
     {
         if (! $device->is_active) {
@@ -158,7 +167,7 @@ class DeviceController extends Controller
         $password = $registry->rotateCredential($device);
         $logger->record($request->user(), 'device.credential_rotated', $device->name.' ('.$device->device_id.')', $device);
         $content = implode("\r\n", [
-            '# Kredensial MQTT perangkat. Simpan dengan aman; berkas ini hanya dibuat satu kali.',
+            '# Kredensial MQTT perangkat. Simpan dengan aman dan perbarui akun di EMQX.',
             'device_id='.$device->device_id,
             'mqtt_client_id='.$device->mqtt_client_id,
             'mqtt_username='.$device->mqtt_username,

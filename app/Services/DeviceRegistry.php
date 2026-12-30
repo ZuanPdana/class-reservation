@@ -6,6 +6,7 @@ use App\Models\AccessCommand;
 use App\Models\Device;
 use App\Models\Room;
 use App\Models\RoomPairing;
+use App\Models\User;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -99,12 +100,35 @@ class DeviceRegistry
         });
     }
 
+    public function delete(Device $device, User $actor, ActivityLogger $logger): void
+    {
+        DB::transaction(function () use ($device, $actor, $logger): void {
+            $current = Device::query()->lockForUpdate()->findOrFail($device->id);
+            $invalidated = $this->deactivate($current);
+            $current->update(['mqtt_password_encrypted' => null]);
+            $current->delete();
+            $logger->record($actor, 'device.deleted', $current->name.' ('.$current->device_id.')', $current,
+                properties: ['invalidated_commands' => $invalidated]);
+        });
+    }
+
     public function activate(Device $device): void
     {
         $device->update(['is_active' => true]);
     }
 
-    /** Returns the new plain password once; only its encrypted form is stored. */
+    public function generateCredential(Device $device): bool
+    {
+        return DB::transaction(function () use ($device): bool {
+            $current = Device::query()->lockForUpdate()->findOrFail($device->id);
+            if (! $current->is_active || $current->getRawOriginal('mqtt_password_encrypted') !== null) {
+                return false;
+            }
+
+            return $current->update(['mqtt_password_encrypted' => Str::password(32, symbols: false)]);
+        });
+    }
+
     public function rotateCredential(Device $device): string
     {
         return DB::transaction(function () use ($device): string {

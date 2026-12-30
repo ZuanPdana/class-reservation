@@ -14,6 +14,7 @@ use App\Http\Controllers\Auth\LoginController;
 use App\Http\Controllers\Auth\PasswordResetController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\DeviceController;
+use App\Http\Controllers\DeviceProvisioningController;
 use App\Http\Controllers\DoorStatusController;
 use App\Http\Controllers\Manager\CategoryController as ManagerCategoryController;
 use App\Http\Controllers\Manager\DashboardDataController as ManagerDashboardDataController;
@@ -204,12 +205,18 @@ Route::middleware('auth')->group(function (): void {
             Route::get('/status', 'status')->name('status');
             Route::post('/', 'store')->name('store');
             Route::get('/{device}', 'show')->name('show');
+            Route::delete('/{device}', 'destroy')->name('destroy');
             Route::get('/{device}/status-pintu', [DoorStatusController::class, 'device'])->name('door-status');
             Route::post('/{device}/pasangkan', 'pair')->name('pair');
             Route::post('/{device}/lepas', 'unpair')->name('unpair');
             Route::post('/{device}/nonaktifkan', 'deactivate')->name('deactivate');
             Route::post('/{device}/aktifkan', 'activate')->name('activate');
             Route::post('/{device}/kredensial', 'rotateCredential')->name('credential');
+            Route::post('/{device}/kredensial/buat', [DeviceProvisioningController::class, 'generate'])->name('credential.generate');
+            Route::post('/{device}/kredensial/csv', [DeviceProvisioningController::class, 'download'])->name('credential.csv');
+            Route::get('/{device}/firmware', [DeviceProvisioningController::class, 'firmware'])->name('firmware');
+            Route::post('/{device}/provisioning', [DeviceProvisioningController::class, 'settings'])->middleware('throttle:12,1,provision-')->name('provision');
+            Route::get('/{device}/provisioning', [DeviceProvisioningController::class, 'status'])->name('provision-status');
         });
 
         Route::controller(BrokerController::class)->prefix('emqx')->name('emqx.')->group(function (): void {
