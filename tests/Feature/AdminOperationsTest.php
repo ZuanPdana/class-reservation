@@ -33,6 +33,39 @@ function pendingCommand(Room $room, Device $device): AccessCommand
     ]);
 }
 
+test('admin deletion detaches the device, clears credentials and preserves command history', function () {
+    $device = Device::factory()->online()->create(['mqtt_password_encrypted' => 'device-secret']);
+    $room = Room::factory()->create();
+    $pair = RoomPairing::create(['room_id' => $room->id, 'device_id' => $device->id, 'paired_at' => now()]);
+    $command = pendingCommand($room, $device);
+    $admin = adminUser();
+    $this->actingAs($admin);
+    $this->get(route('admin.devices.index'))->assertSee('Hapus perangkat '.$device->device_id);
+    $this->get(route('admin.devices.show', $device))->assertSee('Hapus perangkat '.$device->device_id);
+    $this->delete(route('admin.devices.destroy', $device))->assertRedirect(route('admin.devices.index'))->assertSessionHas('sukses');
+
+    $this->assertSoftDeleted($device);
+    $this->assertDatabaseHas('devices', ['id' => $device->id, 'is_active' => false, 'mqtt_password_encrypted' => null]);
+    expect($pair->fresh()->unpaired_at)->not->toBeNull();
+    expect($command->refresh()->status)->toBe('invalidated');
+    expect($command->device->id)->toBe($device->id);
+    $this->assertDatabaseHas('activity_logs', ['actor_id' => $admin->id, 'action' => 'device.deleted', 'target_id' => $device->id]);
+    $this->get(route('admin.devices.index'))->assertOk()->assertDontSee(route('admin.devices.show', $device));
+    $this->get(route('admin.devices.show', $device))->assertNotFound();
+    $this->postJson(route('admin.devices.provision', $device))->assertNotFound();
+});
+
+test('only admins can delete inactive devices', function () {
+    $device = Device::factory()->create(['is_active' => false]);
+    $url = route('admin.devices.destroy', $device);
+    foreach (['Pengelola', 'Penyewa'] as $role) {
+        $this->actingAs(User::factory()->create(['role' => $role]))->delete($url)->assertForbidden();
+    }
+    $this->assertNotSoftDeleted($device);
+    $this->actingAs(adminUser())->delete($url)->assertSessionHas('sukses');
+    $this->assertSoftDeleted($device);
+});
+
 test('moving a device is confirmed, keeps one active pairing each and keeps history', function () {
     $transport = new FakeMqttTransport;
     $this->app->instance(MqttTransport::class, $transport);
@@ -56,7 +89,37 @@ test('moving a device is confirmed, keeps one active pairing each and keeps hist
         ->and($transport->published)->toBe([]);
 });
 
-test('a rotated credential is only downloaded once and never shown or logged', function () {
+test('generating twice and downloading repeated EMQX exports preserves the password until rotation', function () {
+    $device = Device::factory()->create();
+    $this->actingAs(adminUser());
+    $show = route('admin.devices.show', $device);
+    $generate = route('admin.devices.credential.generate', $device);
+    $csv = route('admin.devices.credential.csv', $device);
+    $this->get($show)->assertSee('Generate Kredensial')->assertDontSee('Rotasi Kredensial');
+    $this->post($csv)->assertSessionHas('peringatan');
+    $this->post($generate)->assertSessionHas('sukses');
+    $password = $device->refresh()->mqtt_password_encrypted;
+    expect($password)->toHaveLength(32);
+    $this->get($show)->assertSee('Unduh CSV EMQX')->assertSee('Rotasi Kredensial')->assertDontSee($password);
+    $this->post($generate)->assertSessionHas('peringatan');
+    $expected = "username,password\r\n{$device->mqtt_username},{$password}\r\n";
+    foreach (range(1, 2) as $attempt) {
+        $response = $this->post($csv)->assertDownload('emqx-'.$device->device_id.'.csv')
+            ->assertHeader('Cache-Control', 'no-store, private');
+        expect($response->streamedContent())->toBe($expected);
+    }
+    expect($device->refresh()->mqtt_password_encrypted)->toBe($password);
+    $this->post(route('admin.devices.credential', $device))->assertDownload();
+    $next = $device->refresh()->mqtt_password_encrypted;
+    expect($next)->not->toBe($password);
+    expect($this->post($csv)->streamedContent())->toContain($next)->not->toContain($password);
+    expect(ActivityLog::all()->toJson())->not->toContain($password)->not->toContain($next);
+    $device->update(['is_active' => false]);
+    $this->post($csv)->assertForbidden();
+    $this->post($generate)->assertForbidden();
+});
+
+test('a rotated credential is downloaded and never shown on the device page or logged', function () {
     $device = Device::factory()->create();
     $admin = adminUser();
 

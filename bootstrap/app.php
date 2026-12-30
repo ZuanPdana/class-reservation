@@ -15,6 +15,7 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware): void {
+        $middleware->trimStrings(except: ['ssid', 'wifi_password', 'mqtt_password']);
         $middleware->alias([
             'role' => RoleMiddleware::class,
         ]);
@@ -24,7 +25,7 @@ return Application::configure(basePath: dirname(__DIR__))
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
-        $exceptions->dontFlash(['backend_password', 'management_token', 'ca_certificate']);
+        $exceptions->dontFlash(['backend_password', 'management_token', 'ca_certificate', 'wifi_password', 'mqtt_password']);
         $exceptions->shouldRenderJsonWhen(
             fn (Request $request) => $request->is('api/*') || $request->expectsJson(),
         );
